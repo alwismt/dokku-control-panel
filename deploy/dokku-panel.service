@@ -1,0 +1,68 @@
+# Dokku Control Panel - Go web server (embedded SPA + /api)
+#
+# Install:   sudo cp deploy/dokku-panel.service /etc/systemd/system/dokku-panel.service
+# See:       deploy/INSTALL.md
+#
+# Runs as unprivileged user `dokku-panel` (NEVER root). Dokku/Docker access goes through
+# dokku-panel-executor.service over a Unix socket.
+
+[Unit]
+Description=Dokku Control Panel (web)
+Documentation=file:///opt/dokku-panel/deploy/INSTALL.md
+After=network.target dokku-panel-executor.service
+Wants=dokku-panel-executor.service
+
+[Service]
+Type=simple
+User=dokku-panel
+Group=dokku-panel
+SupplementaryGroups=dokku-panel-socket
+
+WorkingDirectory=/opt/dokku-panel
+EnvironmentFile=-/opt/dokku-panel/dokku-panel.env
+EnvironmentFile=-/etc/dokku-panel/dokku-panel.env
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=USE_FIXTURES=false
+
+ExecStart=/opt/dokku-panel/dokku-panel serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+StateDirectory=dokku-panel
+StateDirectoryMode=0700
+UMask=0077
+
+# --- Hardening ---------------------------------------------------------------------------------
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/var/lib/dokku-panel /run/dokku-panel
+# Go binaries do not need writable+executable memory (unlike Node/V8).
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

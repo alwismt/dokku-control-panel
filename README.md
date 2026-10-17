@@ -1,0 +1,99 @@
+# Dokku Control Panel
+
+A self-hosted web admin UI for a single [Dokku](https://dokku.com) server (target: **Dokku
+0.38.31**). Manage applications, processes, environment variables, domains, TLS (Let's Encrypt),
+datastores (postgres / redis / mysql / mariadb), live logs and an audit trail from the browser.
+
+**Architecture:** a **Go** HTTP server serves the API and an embedded **Svelte 5** SPA.
+The browser-facing process stays unprivileged; Dokku calls go through a separate allowlisted
+**executor**. See [Security](#security).
+
+## Features
+
+- Applications: list/search, create, start / stop / restart / rebuild, scale, delete
+- Environment variables (masked; audited reveal), domains, TLS via Let's Encrypt
+- Live application logs (Server-Sent Events) and datastore log snapshots
+- Datastores: create, link/unlink, info, logs, delete
+- Multi-server SSH targets, Docker discovery, activity log, single admin role
+- First-run setup via a one-time token; public sign-up is disabled
+
+## Stack
+
+| Area       | Choice                                                                 |
+| ---------- | ---------------------------------------------------------------------- |
+| Backend    | Go (`net/http`), SQLite (`modernc.org/sqlite`), embedded SPA           |
+| Frontend   | SvelteKit 3 + Svelte 5 (SPA / `adapter-static`), Tailwind, shadcn-svelte |
+| Auth       | Go sessions (Better Auth–compatible password hashes / SQLite tables)   |
+| Executor   | Node.js allowlisted helper over Unix socket (`executor/`)              |
+| Tests      | `go test`, Vitest, executor `node:test`                                |
+
+## Development
+
+Requirements: **Go ≥ 1.22**, **Node.js ≥ 24**, **pnpm**.
+
+```sh
+cp .env.example .env
+# BETTER_AUTH_SECRET=$(openssl rand -base64 32)
+# USE_FIXTURES=true
+# ORIGIN=http://localhost:5173
+
+cd frontend && pnpm install && cd ..
+make dev
+```
+
+- Vite HMR: http://localhost:5173 (proxies `/api` → Go `:8080`)
+- Go API: http://127.0.0.1:8080
+
+`USE_FIXTURES=true` serves in-memory fake Dokku data (dev only; ignored in production).
+
+### First login
+
+1. Start with `make dev` and open the app → redirected to `/setup`.
+2. `cat data/setup.token`
+3. Create the administrator (password 12–128 chars).
+
+### Makefile
+
+| Target              | What it does                                      |
+| ------------------- | ------------------------------------------------- |
+| `make dev`          | Go API + Vite HMR                                 |
+| `make build`        | Frontend build + embed + Go binary `./dokku-panel` |
+| `make build-all`    | Linux AMD64 + ARM64 binaries                      |
+| `make test`         | Go tests (+ frontend/executor when available)     |
+
+### Production binary
+
+```sh
+make build
+./dokku-panel serve
+```
+
+No Node.js is required at runtime for the web process. The optional privileged executor still
+uses the Node helper in `executor/` (see deploy units).
+
+## Layout
+
+```
+frontend/     SvelteKit SPA (adapter-static)
+backend/      Go server, APIs, Dokku client, auth, services
+executor/     Privileged allowlist runner (Unix socket)
+deploy/       systemd + Nginx samples
+scripts/      install.sh
+Makefile
+```
+
+## Security
+
+The web process must **never** run as root and must not be in the `docker`/`dokku` groups.
+See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) and [deploy/INSTALL.md](deploy/INSTALL.md).
+
+## Migration notes
+
+- Existing SQLite databases and Better Auth password hashes remain valid.
+- Existing Better Auth **signed session cookies** are not accepted; users re-login once.
+- Form actions were replaced by `/api/*` JSON endpoints; SSE log URLs are unchanged.
+- Infrastructure correlation / host-postgres depth may still need parity testing against a live Dokku host.
+
+## License
+
+Private / see repository owner.

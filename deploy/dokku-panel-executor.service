@@ -1,0 +1,99 @@
+# Dokku Control Panel - privileged executor (allowlist-only Dokku command runner)
+#
+# Install:   sudo cp deploy/dokku-panel-executor.service /etc/systemd/system/dokku-panel-executor.service
+# See:       deploy/INSTALL.md and docs/SECURITY_MODEL.md (section 6)
+#
+# The executor is the ONLY component that can run `dokku`. It listens on a Unix socket, accepts
+# only operations from its built-in allowlist and re-validates every argument. It runs as its own
+# user, `dokku-panel-executor`, which is neither root nor the web user.
+#
+# --- How the executor user is allowed to run dokku (NOT installed automatically) --------------
+# `/usr/bin/dokku` re-executes itself as the `dokku` system user via sudo, so the executor user
+# needs permission to do that. Choose ONE (details and a reviewed sudoers snippet in INSTALL.md):
+#   A) usermod -aG dokku dokku-panel-executor     (only if the sudoers file shipped with your Dokku
+#                                               package grants the `dokku` group - verify first)
+#   B) a sudoers drop-in that allows exactly `/usr/bin/dokku` as user `dokku` for
+#      `dokku-panel-executor`, validated with `visudo -cf` before installing.
+# Either way, a compromise of this user is a compromise of Dokku. Keep its code non-writable by it.
+#
+# Create the user first (nothing here does it automatically):
+#   groupadd --system dokku-panel-socket     # shared with the web user; see dokku-panel.service
+#   useradd  --system --gid dokku-panel-socket --home-dir /nonexistent --no-create-home \
+#            --shell /usr/sbin/nologin dokku-panel-executor
+
+[Unit]
+Description=Dokku Control Panel executor (restricted Dokku command runner)
+Documentation=file:///opt/dokku-panel/docs/SECURITY_MODEL.md
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=dokku-panel-executor
+# The primary group owns /run/dokku-panel and the socket (mode 0750 / 0660). Only the executor and
+# web users are members, so only they can reach the socket.
+Group=dokku-panel-socket
+# Option A only: uncomment if you added the executor user to the `dokku` group instead of sudoers.
+#SupplementaryGroups=dokku
+# Optional: uncomment to allow read-only Docker discovery (docker.ps / inspect / logs) for
+# Connected Infrastructure. Prefer a rootless or read-only docker access model; never mount the
+# socket into the web app process.
+#SupplementaryGroups=docker
+
+# The code must NOT be writable by the web user or the executor user (owned by an admin account).
+WorkingDirectory=/opt/dokku-panel/executor
+EnvironmentFile=/etc/dokku-panel/executor.env
+Environment=NODE_ENV=production
+# Socket: /run/dokku-panel/executor.sock (directory created by RuntimeDirectory below).
+Environment=EXECUTOR_SOCKET=/run/dokku-panel/executor.sock
+Environment=EXECUTOR_SOCKET_MODE=660
+Environment=EXECUTOR_AUDIT_LOG=/var/log/dokku-panel/executor-audit.log
+Environment=DOKKU_BIN=/usr/bin/dokku
+
+# Node.js >= 24 runs the TypeScript sources directly; the executor has no dependencies.
+ExecStart=/usr/bin/node src/server.ts
+Restart=on-failure
+RestartSec=3
+# The executor terminates running `dokku logs -t` children when it stops.
+TimeoutStopSec=20
+
+RuntimeDirectory=dokku-panel
+RuntimeDirectoryMode=0750
+# Audit log lives here (JSON lines, names only - never secret values).
+LogsDirectory=dokku-panel
+LogsDirectoryMode=0750
+UMask=0027
+
+# --- Hardening ---------------------------------------------------------------------------------
+# NoNewPrivileges MUST stay off: the `dokku` wrapper uses sudo (a setuid binary) to become the
+# `dokku` user, and NoNewPrivileges=true would make that fail. The sudoers rule limits it to
+# /usr/bin/dokku as user dokku; everything else is restricted below.
+NoNewPrivileges=false
+# `ProtectSystem=full` makes /usr, /boot and /etc read-only. (`strict` is not used: dokku, run via
+# sudo inside this sandbox, writes under /var/lib/dokku, /home/dokku and the Docker socket.)
+ProtectSystem=full
+# /home/dokku holds app repositories and nginx config, so ProtectHome must stay off.
+ProtectHome=false
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+# Do NOT set RestrictSUIDSGID=true (breaks sudo) or MemoryDenyWriteExecute=true (breaks V8).
+#
+# Optional, stricter, UNTESTED across distributions: sudo needs CAP_SETUID/CAP_SETGID (+ CAP_AUDIT_WRITE
+# with PAM auditing). If you enable this and see sudo/PAM errors in `journalctl -u dokku-panel-executor`,
+# remove it.
+#CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
+#AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

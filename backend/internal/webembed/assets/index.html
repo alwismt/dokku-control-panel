@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" class="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="text-scale" content="scale" />
+		<meta name="color-scheme" content="dark light" />
+		<link rel="icon" href="/favicon.svg" />
+		<script>
+			// Dark is the default. Honour an explicit light/system choice before first paint.
+			try {
+				var m = localStorage.getItem('mode-watcher-mode');
+				if (
+					m === 'light' ||
+					(m === 'system' && !matchMedia('(prefers-color-scheme: dark)').matches)
+				) {
+					document.documentElement.classList.remove('dark');
+				}
+			} catch (e) {}
+		</script>
+		<link href="/_app/immutable/entry/start.BtKHPe9y.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/payload.DSmR2FwN.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CRzLMJPS.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BiwasE5P.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CTv_iClx.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Bc9VgrIJ.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CiT1_Ont.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DYrviY11.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.c7Us8fTE.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CTeKessa.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DK3Fl9T5.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.QUJVOesZ.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BEWortk-.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/wR3P1fzj.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/C58lLLnw.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DH8H-anx.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Bj7VHvEx.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CHfqQ1Ov.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/4Tfa1ANf.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/GAws0S4F.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Cq1A0r7G.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Bg2RPok4.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DYdGUPW4.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BQIXfsTF.js" rel="modulepreload">
+		
+		<link href="/_app/immutable/assets/0.DSmd3NsB.css" rel="stylesheet">
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">
+			<script>
+				{
+					__sveltekit_uyntlm = {
+						base: "",
+						version: "1792275752398"
+					};
+
+					const element = document.currentScript.parentElement;
+
+					import("/_app/immutable/entry/start.BtKHPe9y.js").then(async (kit) => {
+						kit.init(__sveltekit_uyntlm);
+						const app = await import("/_app/immutable/entry/app.c7Us8fTE.js");
+						kit.start(app, element);
+					});
+				}
+			</script>
+		</div>
+	</body>
+</html>

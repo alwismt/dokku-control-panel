@@ -48,3 +48,4 @@ frontend/build
 frontend/.svelte-kit
 backend/internal/webembed/assets/*
 !backend/internal/webembed/assets/index.html
+/backend/internal/webembed/assets/

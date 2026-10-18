@@ -11,17 +11,19 @@ import (
 	"time"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
-	"golang.org/x/crypto/ssh"
+	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
 )
 
 type Executor struct {
-	Config   config.Config
-	fixtures *FixtureExecutor
-	runner   *Runner
+	Config        config.Config
+	ResolveTarget func(context.Context, string) (SSHTarget, error)
+	fixtures      *FixtureExecutor
+	runner        *Runner
+	SSH           *SSHManager
 }
 
 func New(cfg config.Config) *Executor {
-	e := &Executor{Config: cfg, runner: NewRunner(cfg.DokkuBin)}
+	e := &Executor{Config: cfg, runner: NewRunner(cfg.DokkuBin), SSH: NewSSHManager()}
 	if cfg.UseFixtures && os.Getenv("NODE_ENV") != "production" {
 		e.fixtures = NewFixtureExecutor()
 	}
@@ -35,13 +37,20 @@ func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, 
 	if built.Spec.Mode != ModeUnary {
 		return ExecResult{}, fmt.Errorf("%s is a streaming operation", op)
 	}
+	if e.Mode(meta.ServerID) == "ssh" {
+		target, err := e.Target(ctx, meta.ServerID)
+		if err != nil {
+			return ExecResult{}, err
+		}
+		return e.SSH.run(ctx, meta.ServerID, target, BuildRemoteCommand(remoteBinary(target, built.Binary), built.Argv), built.Spec.Timeout, built.Spec.MaxBuffer), nil
+	}
 	if e.fixtures != nil {
 		return e.fixtures.Run(op, built.Args), nil
 	}
 	if e.Config.ExecutorSocket != "" {
 		return e.socketCall(ctx, op, built.Args, built.Spec.Timeout, built.Spec.MaxBuffer, meta)
 	}
-	return e.runner.Run(RunSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, MaxBuffer: built.Spec.MaxBuffer, Binary: built.Binary}), nil
+	return e.runner.RunContext(ctx, RunSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, MaxBuffer: built.Spec.MaxBuffer, Binary: built.Binary}), nil
 }
 func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, meta RequestMeta) (StreamHandle, error) {
 	built, err := BuildOperation(op, args)
@@ -50,6 +59,15 @@ func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, 
 	}
 	if built.Spec.Mode != ModeStream {
 		return nil, fmt.Errorf("%s is not a streaming operation", op)
+	}
+	if e.Mode(meta.ServerID) == "ssh" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		target, err := e.Target(ctx, meta.ServerID)
+		if err != nil {
+			return nil, err
+		}
+		return e.SSH.stream(meta.ServerID, target, StreamSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, Binary: built.Binary}, h, !built.Spec.Mutating, false), nil
 	}
 	if e.fixtures != nil {
 		return e.fixtures.Stream(op, built.Args, h), nil
@@ -66,13 +84,16 @@ func (e *Executor) socketCall(ctx context.Context, op string, args map[string]an
 		return ExecResult{}, err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(timeout + 5*time.Second))
 	req := map[string]any{"requestId": meta.RequestID, "op": op, "args": args, "actor": meta.Actor}
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return ExecResult{}, err
 	}
 	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 0, 64*1024), max*2+64*1024)
+	// Each output stream can contain max bytes; JSON can escape one byte to six.
+	scanner.Buffer(make([]byte, 0, 64*1024), max*12+64*1024)
 	for scanner.Scan() {
 		var frame struct {
 			Type    string     `json:"type"`
@@ -90,42 +111,90 @@ func (e *Executor) socketCall(ctx context.Context, op string, args map[string]an
 			return ExecResult{}, fmt.Errorf("%s", frame.Message)
 		}
 	}
-	return ExecResult{}, scanner.Err()
-}
-func (e *Executor) socketStream(op string, args map[string]any, timeout time.Duration, h StreamHandlers, meta RequestMeta) StreamHandle {
-	conn, err := net.Dial("unix", e.Config.ExecutorSocket)
-	if err != nil {
-		go h.OnEnd(StreamEnd{Reason: "error", Error: err.Error()})
-		return closeHandle(func() {})
+	if err := scanner.Err(); err != nil {
+		return ExecResult{}, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout + 5*time.Second))
-	_ = json.NewEncoder(conn).Encode(map[string]any{"requestId": meta.RequestID, "op": op, "args": args, "actor": meta.Actor})
+	return ExecResult{}, fmt.Errorf("executor disconnected before returning a result")
+}
+
+// Mode is the single source of truth for execution and displayed transport.
+func (e *Executor) Mode(serverID string) string {
+	if serverID != "" && serverID != serverctx.LocalServerID {
+		return "ssh"
+	}
+	if e.fixtures != nil {
+		return "fixtures"
+	}
+	if e.Config.ExecutorSocket != "" {
+		return "socket"
+	}
+	return "local"
+}
+
+func (e *Executor) Target(ctx context.Context, serverID string) (SSHTarget, error) {
+	if e.ResolveTarget == nil {
+		return SSHTarget{}, fmt.Errorf("SSH target resolver is unavailable")
+	}
+	return e.ResolveTarget(ctx, serverID)
+}
+
+func (e *Executor) socketStream(op string, args map[string]any, timeout time.Duration, h StreamHandlers, meta RequestMeta) StreamHandle {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer cancel()
+		end := StreamEnd{Reason: "error", Error: "Executor disconnected before stream completion"}
+		defer func() {
+			if ctx.Err() == context.DeadlineExceeded {
+				end = StreamEnd{Reason: "timeout"}
+			} else if ctx.Err() != nil {
+				end = StreamEnd{Reason: "closed"}
+			}
+			h.OnEnd(end)
+		}()
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", e.Config.ExecutorSocket)
+		if err != nil {
+			end.Error = err.Error()
+			return
+		}
+		defer conn.Close()
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		defer stop()
+		if err := json.NewEncoder(conn).Encode(map[string]any{"requestId": meta.RequestID, "op": op, "args": args, "actor": meta.Actor}); err != nil {
+			end.Error = err.Error()
+			return
+		}
 		scanner := bufio.NewScanner(conn)
+		scanner.Buffer(make([]byte, 4096), 1024*1024)
 		for scanner.Scan() {
 			var f struct {
-				Type, Stream, Data, Reason, Error string
-				ExitCode                          *int
+				Type, Stream, Data, Reason, Error, Message string
+				ExitCode                                   *int
 			}
-			if json.Unmarshal(scanner.Bytes(), &f) != nil {
-				continue
-			}
-			if f.Type == "data" {
-				h.OnData(StreamChunk{Stream: f.Stream, Data: f.Data})
-			}
-			if f.Type == "end" {
-				h.OnEnd(StreamEnd{ExitCode: f.ExitCode, Reason: f.Reason, Error: f.Error})
+			if err := json.Unmarshal(scanner.Bytes(), &f); err != nil {
+				end.Error = "Invalid executor stream frame"
 				return
 			}
-			if f.Type == "error" {
-				h.OnEnd(StreamEnd{Reason: "error", Error: f.Error})
+			switch f.Type {
+			case "data":
+				h.OnData(StreamChunk{Stream: f.Stream, Data: f.Data})
+			case "end":
+				end = StreamEnd{ExitCode: f.ExitCode, Reason: f.Reason, Error: f.Error}
+				return
+			case "error":
+				end.Error = f.Message
+				if end.Error == "" {
+					end.Error = f.Error
+				}
 				return
 			}
 		}
+		if err := scanner.Err(); err != nil {
+			end.Error = err.Error()
+		}
 	}()
-	return closeHandle(func() { conn.Close(); <-done })
+	return closeHandle(func() { cancel(); <-done })
 }
 
 type SSHTarget struct {
@@ -158,46 +227,14 @@ func BuildRemoteCommand(bin string, argv []string) string {
 	}
 	return strings.Join(parts, " ")
 }
-func RunSSH(target SSHTarget, spec RunSpec) ExecResult {
-	auths := []ssh.AuthMethod{}
-	if target.PrivateKey != "" {
-		if signer, err := ssh.ParsePrivateKey([]byte(target.PrivateKey)); err == nil {
-			auths = append(auths, ssh.PublicKeys(signer))
-		}
-	}
-	if target.Password != "" {
-		auths = append(auths, ssh.Password(target.Password))
-	}
-	cfg := &ssh.ClientConfig{User: target.Username, Auth: auths, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 15 * time.Second}
-	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:%d", target.Host, target.Port), cfg)
+
+func (e *Executor) Close() { e.SSH.Close() }
+
+// RunProbe accepts internal constant probes only, never request-provided shell text.
+func (e *Executor) RunProbe(ctx context.Context, serverID string, command string, timeout time.Duration, maxBuffer int) (ExecResult, error) {
+	target, err := e.Target(ctx, serverID)
 	if err != nil {
-		return ExecResult{Ok: false, Stderr: "SSH connection failed: " + err.Error()}
+		return ExecResult{}, err
 	}
-	defer client.Close()
-	sess, err := client.NewSession()
-	if err != nil {
-		return ExecResult{Ok: false, Stderr: "SSH session failed: " + err.Error()}
-	}
-	defer sess.Close()
-	bin := target.DokkuBin
-	if spec.Binary == BinaryDocker {
-		bin = "/usr/bin/docker"
-	}
-	if spec.Binary == BinarySS {
-		bin = "/usr/bin/ss"
-	}
-	started := time.Now()
-	out, err := sess.CombinedOutput(BuildRemoteCommand(bin, spec.Argv))
-	code := 0
-	exit := &code
-	ok := err == nil
-	if err != nil {
-		if ee, yes := err.(*ssh.ExitError); yes {
-			c := ee.ExitStatus()
-			exit = &c
-		} else {
-			exit = nil
-		}
-	}
-	return ExecResult{Ok: ok, ExitCode: exit, Stdout: string(out), DurationMs: time.Since(started).Milliseconds()}
+	return e.SSH.run(ctx, serverID, target, command, timeout, maxBuffer), nil
 }

@@ -1,7 +1,8 @@
+import { RemoteResource } from '#lib/api/resource.svelte.ts';
+import { settleCall } from '#lib/api/settle.ts';
 import type { PageLoad } from './$types';
-import { apiGet } from '$lib/api/client.ts';
-import { failSettled, okSettled } from '$lib/api/settle.ts';
-import type { DockerContainerSummary } from '$lib/infrastructure/types.ts';
+import { apiGet } from '#lib/api/client.ts';
+import type { DockerContainerSummary } from '#lib/infrastructure/types.ts';
 
 type DockerOverview = {
 	snapshot: {
@@ -15,7 +16,7 @@ type DockerOverview = {
 		containers: DockerContainerSummary[];
 		listening: unknown[];
 	};
-	composeProjects: Array<{ name: string; containers: DockerContainerSummary[] }>;
+	composeProjects: Array<{ project: string; containers: DockerContainerSummary[] }>;
 	ungrouped: DockerContainerSummary[];
 	warnings: string[];
 };
@@ -37,8 +38,25 @@ function mapContainer(raw: unknown): DockerContainerSummary {
 			? stateRaw
 			: 'unknown'
 	) as DockerContainerSummary['state'];
-	const labels = (c.Labels ?? c.labels ?? {}) as Record<string, string>;
-	const ports = Array.isArray(c.Ports) ? c.Ports : Array.isArray(c.publishedPorts) ? c.publishedPorts : [];
+	const rawLabels = c.Labels ?? c.labels ?? {};
+	const labels = (
+		typeof rawLabels === 'string'
+			? Object.fromEntries(
+					rawLabels
+						.split(',')
+						.filter((part) => part.includes('='))
+						.map((part) => {
+							const at = part.indexOf('=');
+							return [part.slice(0, at), part.slice(at + 1)];
+						})
+				)
+			: rawLabels
+	) as Record<string, string>;
+	const ports = Array.isArray(c.Ports)
+		? c.Ports
+		: Array.isArray(c.publishedPorts)
+			? c.publishedPorts
+			: [];
 	const publishedPorts = ports.map((p: unknown) => {
 		const port = asRecord(p);
 		return {
@@ -116,7 +134,10 @@ function toOverview(payload: Record<string, unknown>): DockerOverview {
 			containers,
 			listening: Array.isArray(snapIn.listening) ? snapIn.listening : []
 		},
-		composeProjects: [...byProject.entries()].map(([name, list]) => ({ name, containers: list })),
+		composeProjects: [...byProject.entries()].map(([project, list]) => ({
+			project,
+			containers: list
+		})),
 		ungrouped: Array.isArray(direct.ungrouped)
 			? (direct.ungrouped as unknown[]).map(mapContainer)
 			: ungrouped,
@@ -124,11 +145,13 @@ function toOverview(payload: Record<string, unknown>): DockerOverview {
 	};
 }
 
-export const load: PageLoad = async () => {
-	try {
-		const res = await apiGet<Record<string, unknown>>('/api/docker');
-		return { docker: okSettled(toOverview(res)) };
-	} catch (err) {
-		return { docker: failSettled(err) };
-	}
+export const load: PageLoad = async ({ fetch, parent }) => {
+	const { activeServer } = await parent();
+	return {
+		dockerResource: new RemoteResource(activeServer.id + ':docker', (signal) =>
+			settleCall(async () =>
+				toOverview(await apiGet<Record<string, unknown>>('/api/docker', fetch, signal))
+			)
+		)
+	};
 };

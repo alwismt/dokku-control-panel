@@ -1,19 +1,22 @@
 <script lang="ts">
+	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
-	import PageHeader from '$lib/components/shared/PageHeader.svelte';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import ResourceMeter from '$lib/components/shared/ResourceMeter.svelte';
-	import ActivityList from '$lib/components/shared/ActivityList.svelte';
-	import SummaryCard from '$lib/components/dashboard/SummaryCard.svelte';
-	import CreateAppDialog from '$lib/components/applications/CreateAppDialog.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import { plural } from '$lib/helpers/format.ts';
-	import { preferences } from '$lib/stores/preferences.svelte.ts';
+	import { goto } from '$app/navigation';
+	import { invalidateAll } from '#lib/api/resource.svelte.ts';
+	import PageHeader from '#lib/components/shared/PageHeader.svelte';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import EmptyState from '#lib/components/shared/EmptyState.svelte';
+	import ResourceMeter from '#lib/components/shared/ResourceMeter.svelte';
+	import ActivityList from '#lib/components/shared/ActivityList.svelte';
+	import SummaryCard from '#lib/components/dashboard/SummaryCard.svelte';
+	import CreateAppDialog from '#lib/components/applications/CreateAppDialog.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import { plural } from '#lib/helpers/format.ts';
+	import { preferences } from '#lib/stores/preferences.svelte.ts';
 	import {
 		ActivityIcon,
 		BoxesIcon,
@@ -24,10 +27,17 @@
 		RefreshCwIcon,
 		SearchIcon,
 		ServerIcon
-	} from '$lib/icons.ts';
+	} from '#lib/icons.ts';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data: routeData }: PageProps = $props();
+	const data = $derived({
+		...withConnection(routeData),
+		apps: routeData.appsResource.promise,
+		services: routeData.servicesResource.promise,
+		activity: routeData.activityResource.promise,
+		metrics: routeData.metricsResource.promise
+	});
 
 	let query = $state('');
 	let createOpen = $state(false);
@@ -35,11 +45,12 @@
 
 	const q = $derived(query.trim().toLowerCase());
 
-	async function onAppCreateStarted(_jobId: string) {
-		await goto('/apps', { invalidateAll: true });
+	async function onAppCreateStarted(jobId: string) {
+		await goto(`/apps?job=${encodeURIComponent(jobId)}`, { invalidateAll: true });
 	}
 
 	async function refresh() {
+		if (refreshing) return;
 		refreshing = true;
 		try {
 			await invalidateAll();
@@ -50,11 +61,21 @@
 
 	onMount(() => {
 		const timer = setInterval(() => {
-			if (preferences.dashboardAutoRefresh && document.visibilityState === 'visible') void invalidateAll();
+			if (preferences.dashboardAutoRefresh && document.visibilityState === 'visible')
+				void refresh();
 		}, 15_000);
 		return () => clearInterval(timer);
 	});
 </script>
+
+<ResourceLifecycle
+	resources={[
+		routeData.appsResource,
+		routeData.servicesResource,
+		routeData.activityResource,
+		routeData.metricsResource
+	]}
+/>
 
 <svelte:head><title>Dashboard · Dokku Control Panel</title></svelte:head>
 
@@ -72,7 +93,13 @@
 				class="h-8 w-52 pl-8"
 			/>
 		</div>
-		<Button variant="outline" size="lg" onclick={refresh} disabled={refreshing} aria-label="Refresh">
+		<Button
+			variant="outline"
+			size="lg"
+			onclick={refresh}
+			disabled={refreshing}
+			aria-label="Refresh"
+		>
 			<RefreshCwIcon class={refreshing ? 'animate-spin' : ''} />
 			<span class="hidden sm:inline">Refresh</span>
 		</Button>
@@ -99,7 +126,14 @@
 				linkLabel="View applications"
 			/>
 		{:else}
-			<SummaryCard label="Applications" icon={BoxesIcon} tone="red" value="—" hint="Unavailable" href="/apps" />
+			<SummaryCard
+				label="Applications"
+				icon={BoxesIcon}
+				tone="red"
+				value="—"
+				hint="Unavailable"
+				href="/apps"
+			/>
 		{/if}
 	{/await}
 
@@ -125,7 +159,14 @@
 				linkLabel="View services"
 			/>
 		{:else}
-			<SummaryCard label="Services" icon={DatabaseIcon} tone="red" value="—" hint="Unavailable" href="/services" />
+			<SummaryCard
+				label="Services"
+				icon={DatabaseIcon}
+				tone="red"
+				value="—"
+				hint="Unavailable"
+				href="/services"
+			/>
 		{/if}
 	{/await}
 
@@ -133,10 +174,16 @@
 		label="Server"
 		icon={ServerIcon}
 		tone="amber"
-		value={data.server.connected ? 'Online' : 'Offline'}
-		hint={data.server.connected
-			? `Dokku ${data.server.dokkuVersion} · ${plural((data.server.plugins ?? []).filter((p) => p.enabled).length, 'plugin')}`
-			: (data.server.error ?? 'Cannot reach Dokku')}
+		value={data.server.connected === null
+			? 'Checking…'
+			: data.server.connected
+				? 'Online'
+				: 'Offline'}
+		hint={data.server.connected === null
+			? 'Connecting to server…'
+			: data.server.connected
+				? `Dokku ${data.server.dokkuVersion} · ${plural((data.server.plugins ?? []).filter((p) => p.enabled).length, 'plugin')}`
+				: (data.server.error ?? 'Cannot reach Dokku')}
 		href="/servers"
 		linkLabel="Server details"
 	/>
@@ -150,7 +197,7 @@
 				label="System resources"
 				icon={CpuIcon}
 				tone="sky"
-				value="{(res.data.cpu?.cores ?? 0)} cores"
+				value="{res.data.cpu?.cores ?? 0} cores"
 				href="/servers"
 				linkLabel="Resource details"
 			>
@@ -161,7 +208,13 @@
 				{/if}
 			</SummaryCard>
 		{:else}
-			<SummaryCard label="System resources" icon={CpuIcon} tone="red" value="—" hint="Metrics unavailable" />
+			<SummaryCard
+				label="System resources"
+				icon={CpuIcon}
+				tone="red"
+				value="—"
+				hint="Metrics unavailable"
+			/>
 		{/if}
 	{/await}
 </section>
@@ -172,14 +225,18 @@
 		<Card.Root class="gap-0 py-0">
 			<Card.Header class="flex flex-row items-center justify-between border-b py-4">
 				<Card.Title class="text-sm font-semibold">Applications</Card.Title>
-				<a href="/apps" class="text-xs font-medium text-primary hover:underline">View all applications →</a>
+				<a href="/apps" class="text-xs font-medium text-primary hover:underline"
+					>View all applications →</a
+				>
 			</Card.Header>
 			{#await data.apps}
 				<div class="divide-y">
-					{#each { length: 4 } as _, i (i)}
+					{#each { length: 4 }}
 						<div class="flex items-center gap-3 px-4 py-3.5">
 							<Skeleton class="size-9 rounded-lg" />
-							<div class="flex-1 space-y-2"><Skeleton class="h-3.5 w-40" /><Skeleton class="h-3 w-56" /></div>
+							<div class="flex-1 space-y-2">
+								<Skeleton class="h-3.5 w-40" /><Skeleton class="h-3 w-56" />
+							</div>
 							<Skeleton class="h-5 w-16" />
 						</div>
 					{/each}
@@ -207,15 +264,12 @@
 					</EmptyState>
 				{:else}
 					{@const rows = apps
-						.filter(
-							(a) =>
-								!q ||
-								a.name.includes(q) ||
-								(a.domains ?? []).some((d) => d.includes(q))
-						)
+						.filter((a) => !q || a.name.includes(q) || (a.domains ?? []).some((d) => d.includes(q)))
 						.slice(0, 6)}
 					{#if rows.length === 0}
-						<p class="px-4 py-8 text-center text-xs text-muted-foreground">No applications match “{query}”.</p>
+						<p class="px-4 py-8 text-center text-xs text-muted-foreground">
+							No applications match “{query}”.
+						</p>
 					{:else}
 						<ul class="divide-y">
 							{#each rows as app (app.name)}
@@ -225,12 +279,16 @@
 										href="/apps/{encodeURIComponent(app.name)}"
 										class="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
 									>
-										<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+										<span
+											class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary"
+										>
 											<BoxesIcon class="size-4" />
 										</span>
 										<span class="min-w-0 flex-1">
 											<span class="block truncate text-[0.8125rem] font-medium">{app.name}</span>
-											<span class="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+											<span
+												class="flex items-center gap-1.5 truncate text-xs text-muted-foreground"
+											>
 												<GlobeIcon class="size-3 shrink-0" />
 												{domains[0] ?? 'No domain'}
 											</span>
@@ -252,14 +310,18 @@
 		<Card.Root class="gap-0 py-0">
 			<Card.Header class="flex flex-row items-center justify-between border-b py-4">
 				<Card.Title class="text-sm font-semibold">Services</Card.Title>
-				<a href="/services" class="text-xs font-medium text-primary hover:underline">View all services →</a>
+				<a href="/services" class="text-xs font-medium text-primary hover:underline"
+					>View all services →</a
+				>
 			</Card.Header>
 			{#await data.services}
 				<div class="divide-y">
-					{#each { length: 2 } as _, i (i)}
+					{#each { length: 2 }}
 						<div class="flex items-center gap-3 px-4 py-3.5">
 							<Skeleton class="size-9 rounded-lg" />
-							<div class="flex-1 space-y-2"><Skeleton class="h-3.5 w-32" /><Skeleton class="h-3 w-20" /></div>
+							<div class="flex-1 space-y-2">
+								<Skeleton class="h-3.5 w-32" /><Skeleton class="h-3 w-20" />
+							</div>
 						</div>
 					{/each}
 				</div>
@@ -285,7 +347,9 @@
 				{:else}
 					{@const rows = services.filter((s) => !q || s.name.includes(q) || s.plugin.includes(q))}
 					{#if rows.length === 0}
-						<p class="px-4 py-8 text-center text-xs text-muted-foreground">No services match “{query}”.</p>
+						<p class="px-4 py-8 text-center text-xs text-muted-foreground">
+							No services match “{query}”.
+						</p>
 					{:else}
 						<ul class="divide-y">
 							{#each rows as service (service.plugin + service.name)}
@@ -294,10 +358,14 @@
 										href="/services/{service.plugin}/{encodeURIComponent(service.name)}"
 										class="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
 									>
-										<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-success/12 text-success">
+										<span
+											class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-success/12 text-success"
+										>
 											<DatabaseIcon class="size-4" />
 										</span>
-										<span class="min-w-0 flex-1 truncate text-[0.8125rem] font-medium">{service.name}</span>
+										<span class="min-w-0 flex-1 truncate text-[0.8125rem] font-medium"
+											>{service.name}</span
+										>
 										<StatusBadge status="unknown" label={service.plugin} plain />
 									</a>
 								</li>
@@ -318,10 +386,12 @@
 		<Card.Content class="px-4 py-0">
 			{#await data.activity}
 				<div class="space-y-4 py-4">
-					{#each { length: 4 } as _, i (i)}
+					{#each { length: 4 }}
 						<div class="flex gap-3">
 							<Skeleton class="size-7 rounded-md" />
-							<div class="flex-1 space-y-2"><Skeleton class="h-3.5 w-3/4" /><Skeleton class="h-3 w-1/2" /></div>
+							<div class="flex-1 space-y-2">
+								<Skeleton class="h-3.5 w-3/4" /><Skeleton class="h-3 w-1/2" />
+							</div>
 						</div>
 					{/each}
 				</div>
@@ -329,7 +399,13 @@
 				{#if res.ok}
 					<ActivityList entries={res.data} compact />
 				{:else}
-					<EmptyState bare tone="danger" icon={ActivityIcon} title="Couldn't load activity" description={res.error} />
+					<EmptyState
+						bare
+						tone="danger"
+						icon={ActivityIcon}
+						title="Couldn't load activity"
+						description={res.error}
+					/>
 				{/if}
 			{/await}
 		</Card.Content>

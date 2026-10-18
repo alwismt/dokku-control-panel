@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { IconComponent } from '$lib/icons.ts';
-	import { InfoIcon } from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	import type { IconComponent } from '#lib/icons.ts';
+	import { InfoIcon } from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 
 	interface Props {
 		title: string;

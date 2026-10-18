@@ -1,18 +1,20 @@
 <script lang="ts">
+	import { withConnection } from '#lib/api/resource.svelte.ts';
 	import { mode, setMode, userPrefersMode } from 'mode-watcher';
 	import { toast } from 'svelte-sonner';
-	import PageHeader from '$lib/components/shared/PageHeader.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { Switch } from '$lib/components/ui/switch/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import * as Select from '$lib/components/ui/select/index.js';
-	import { preferences } from '$lib/stores/preferences.svelte.ts';
-	import { LockIcon, MonitorIcon, MoonIcon, SunIcon, type IconComponent } from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	import PageHeader from '#lib/components/shared/PageHeader.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { preferences } from '#lib/stores/preferences.svelte.ts';
+	import { LockIcon, MonitorIcon, MoonIcon, SunIcon, type IconComponent } from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data: routeData }: PageProps = $props();
+	const data = $derived(withConnection(routeData));
 
 	const THEMES: { id: 'light' | 'dark' | 'system'; label: string; icon: IconComponent }[] = [
 		{ id: 'light', label: 'Light', icon: SunIcon },
@@ -34,7 +36,10 @@
 
 <svelte:head><title>Settings · Dokku Control Panel</title></svelte:head>
 
-<PageHeader title="Settings" description="Preferences for this browser. They are stored locally and never sent to the server.">
+<PageHeader
+	title="Settings"
+	description="Preferences for this browser. They are stored locally and never sent to the server."
+>
 	{#snippet actions()}
 		<Button variant="outline" size="lg" onclick={reset}>Reset to defaults</Button>
 	{/snippet}
@@ -44,7 +49,9 @@
 	<Card.Root class="gap-0 py-0">
 		<Card.Header class="border-b py-4">
 			<Card.Title class="text-sm font-semibold">Appearance</Card.Title>
-			<Card.Description class="text-xs">Dark is the default. Choose what suits your environment.</Card.Description>
+			<Card.Description class="text-xs"
+				>Dark is the default. Choose what suits your environment.</Card.Description
+			>
 		</Card.Header>
 		<Card.Content class="py-5">
 			<div role="radiogroup" aria-label="Theme" class="grid grid-cols-3 gap-3">
@@ -66,7 +73,9 @@
 					</button>
 				{/each}
 			</div>
-			<p class="mt-3 text-[0.6875rem] text-muted-foreground">Currently displaying the {mode.current ?? 'dark'} theme.</p>
+			<p class="mt-3 text-[0.6875rem] text-muted-foreground">
+				Currently displaying the {mode.current ?? 'dark'} theme.
+			</p>
 		</Card.Content>
 	</Card.Root>
 
@@ -80,7 +89,11 @@
 					<Label for="pref-sidebar" class="text-[0.8125rem]">Collapse sidebar</Label>
 					<p class="text-xs text-muted-foreground">Show icons only in the navigation sidebar.</p>
 				</div>
-				<Switch id="pref-sidebar" bind:checked={preferences.sidebarCollapsed} onCheckedChange={save} />
+				<Switch
+					id="pref-sidebar"
+					bind:checked={preferences.sidebarCollapsed}
+					onCheckedChange={save}
+				/>
 			</div>
 			<div class="flex items-center justify-between gap-4 py-4">
 				<div>
@@ -114,9 +127,15 @@
 			<div class="flex items-center justify-between gap-4 py-4">
 				<div>
 					<Label for="pref-refresh" class="text-[0.8125rem]">Auto-refresh dashboard</Label>
-					<p class="text-xs text-muted-foreground">Reload dashboard data every 15 seconds while visible.</p>
+					<p class="text-xs text-muted-foreground">
+						Reload dashboard data every 15 seconds while visible.
+					</p>
 				</div>
-				<Switch id="pref-refresh" bind:checked={preferences.dashboardAutoRefresh} onCheckedChange={save} />
+				<Switch
+					id="pref-refresh"
+					bind:checked={preferences.dashboardAutoRefresh}
+					onCheckedChange={save}
+				/>
 			</div>
 		</Card.Content>
 	</Card.Root>
@@ -129,7 +148,9 @@
 			<div class="flex items-center justify-between gap-4 py-4">
 				<div>
 					<Label class="text-[0.8125rem]">Initial lines</Label>
-					<p class="text-xs text-muted-foreground">Backlog fetched when opening an app's log stream.</p>
+					<p class="text-xs text-muted-foreground">
+						Backlog fetched when opening an app's log stream.
+					</p>
 				</div>
 				<Select.Root
 					type="single"
@@ -154,7 +175,11 @@
 					<Label for="pref-autoscroll" class="text-[0.8125rem]">Autoscroll logs</Label>
 					<p class="text-xs text-muted-foreground">Follow the newest line as logs stream in.</p>
 				</div>
-				<Switch id="pref-autoscroll" bind:checked={preferences.logAutoscroll} onCheckedChange={save} />
+				<Switch
+					id="pref-autoscroll"
+					bind:checked={preferences.logAutoscroll}
+					onCheckedChange={save}
+				/>
 			</div>
 		</Card.Content>
 	</Card.Root>
@@ -169,7 +194,11 @@
 			<dl class="divide-y text-xs">
 				<div class="flex items-center justify-between py-3">
 					<dt class="text-muted-foreground">Dokku</dt>
-					<dd class="font-mono">{data.server.dokkuVersion ?? 'unreachable'}</dd>
+					<dd class="font-mono">
+						{data.server.connected === null
+							? 'Checking…'
+							: (data.server.dokkuVersion ?? 'unreachable')}
+					</dd>
 				</div>
 				<div class="flex items-center justify-between py-3">
 					<dt class="text-muted-foreground">Signed in as</dt>

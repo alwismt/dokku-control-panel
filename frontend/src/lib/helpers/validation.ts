@@ -1,5 +1,5 @@
 /**
- * Client-side mirrors of the server validation rules (`src/lib/server/dokku/validation.ts`).
+ * Client-side mirrors of the server validation rules (`backend/internal/validation`).
  * These only provide instant feedback - the server always re-validates.
  */
 
@@ -29,8 +29,10 @@ export function validateEnvKey(key: string): string | null {
 export function validateDomain(value: string): string | null {
 	const domain = value.trim().toLowerCase();
 	if (!domain) return 'Enter a domain name.';
-	if (domain.length > 253 || !DOMAIN_REGEX.test(domain)) return 'Enter a valid domain, e.g. app.example.com.';
-	if (!/[a-z]/.test(domain.slice(domain.lastIndexOf('.') + 1))) return 'IP addresses are not allowed.';
+	if (domain.length > 253 || !DOMAIN_REGEX.test(domain))
+		return 'Enter a valid domain, e.g. app.example.com.';
+	if (!/[a-z]/.test(domain.slice(domain.lastIndexOf('.') + 1)))
+		return 'IP addresses are not allowed.';
 	return null;
 }
 
@@ -59,7 +61,8 @@ export function parseEnvText(text: string): ParsedEnv {
 		let value = withoutExport.slice(eq + 1).trim();
 		if (
 			value.length >= 2 &&
-			((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+			((value.startsWith('"') && value.endsWith('"')) ||
+				(value.startsWith("'") && value.endsWith("'")))
 		) {
 			value = value.slice(1, -1);
 		}

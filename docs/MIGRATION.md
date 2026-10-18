@@ -1,40 +1,33 @@
-# SvelteKit → Go migration notes
+# Go backend migration
 
-## What changed
+The SvelteKit frontend is a static SPA. All authentication, authorization, SQLite access, SSH,
+Dokku command validation, and execution live in Go. The obsolete TypeScript backend has been removed.
 
-- Backend logic moved from SvelteKit (`+page.server.ts`, form actions, `hooks.server.ts`) to Go (`backend/`).
-- Frontend is a SvelteKit SPA (`adapter-static`) under `frontend/`.
-- Production is a single Go binary: `./dokku-panel serve` (embedded SPA + `/api/*`).
-- Development: Vite HMR on `:5173` proxies `/api` to Go on `:8080`.
+## Runtime and compatibility
 
-## Compatibility
+- `dokku-panel serve` serves embedded browser assets and the HTTP API as the unprivileged web user.
+- `dokku-panel executor` runs separately as the executor user and listens on the existing Unix socket.
+- The newline-delimited JSON socket protocol, unary results, streaming frames, operation allowlist,
+  and executor environment settings are preserved. Golden tests retain the former Node contract.
+- Existing SQLite data, encrypted SSH credentials, and Better Auth password hashes remain compatible.
+  The earlier SvelteKit-to-Go session-cookie migration still requires one login.
+- Node and pnpm are build tools only. No JavaScript server runs in production.
 
-| Item                         | Status                                      |
-| ---------------------------- | ------------------------------------------- |
-| SQLite schema / data         | Preserved                                   |
-| Better Auth password hashes  | Compatible (scrypt `salt:key`)              |
-| Better Auth session cookies  | **Not** compatible — users must re-login    |
-| SSE app logs URL             | Now `GET /api/apps/{name}/logs`             |
-| Form actions                 | Replaced by JSON `/api/*` endpoints         |
-| Privileged executor protocol | Unchanged (Node `executor/` still used)     |
+## Upgrade
 
-## Verified in smoke test
+Follow deploy/INSTALL.md. Install the binary and updated units, reload systemd, and restart both
+services. The executor loads only its exported environment; never give it the web secret file.
+No database migration is needed for the Go executor replacement.
 
-- Setup token → create admin → login → list apps (fixtures)
-- Embedded SPA `GET /` → 200
-- `go test ./...` passes
-- `pnpm build` (adapter-static) succeeds
+## Browser boundary
 
-## Remaining / unverified on a live Dokku host
+The browser renders data and sends same-origin API requests. It has no SSH, database, or command
+runner dependencies. Credentials submitted while adding a server are encrypted by Go and never
+returned by server-list APIs. Environment values are masked by default, with an explicit audited
+admin reveal. Generated production assets contain no private environment configuration or source maps.
 
-- Full infrastructure correlation (nginx/docker/ss) parity with the old TS discoverer
-- Host PostgreSQL cluster management UI paths
-- Remote SSH server CRUD end-to-end against a real host
-- Long-running operation job streaming under load
-- Playwright e2e suite (still points at old assumptions; needs update)
+## Still requires a live Dokku host
 
-## Legacy TypeScript server
-
-Former `frontend/src/lib/server` sources were moved to `frontend/legacy-server/server`
-as a reference during the port. They are not used at runtime. Remove once Go parity
-is confirmed on production.
+Infrastructure correlation, host PostgreSQL management, remote SSH CRUD, and systemd/sudo policy
+should be exercised against the target installation. Local fixture and socket tests do not replace
+that deployment smoke test.

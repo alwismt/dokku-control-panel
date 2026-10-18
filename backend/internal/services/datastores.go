@@ -34,15 +34,14 @@ var servicePlugins = []string{"postgres", "redis", "mysql", "mariadb"}
 
 func (d *Datastores) List(ctx context.Context, actor *Actor) ([]ServiceInfo, error) {
 	meta := d.meta(ctx, actor)
-	var out []ServiceInfo
+	out := []ServiceInfo{}
 	for _, plugin := range servicePlugins {
 		stdout, err := dokku.RunOp(ctx, AdaptExec(d.Exec), "service.list", map[string]any{"plugin": plugin}, meta)
 		if err != nil {
 			if de, ok := err.(*dokku.Error); ok && de.Code == "PLUGIN_MISSING" {
 				continue
 			}
-			// treat as empty for that plugin
-			continue
+			return nil, err
 		}
 		for _, name := range dokku.ParseNameList(stdout) {
 			out = append(out, ServiceInfo{Plugin: plugin, Name: name, Links: []string{}})

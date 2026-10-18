@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { CheckIcon, CopyIcon } from '$lib/icons.ts';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { CheckIcon, CopyIcon } from '#lib/icons.ts';
 
 	interface Props {
 		value: string;

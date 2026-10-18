@@ -1,7 +1,3 @@
-> **Migration note:** Production is now a Go binary (`./dokku-panel serve`) with an embedded SPA.
-> Prefer `scripts/install.sh` and the updated `deploy/dokku-panel.service`. The executor remains the
-> Node allowlist process until a Go executor ships. See `docs/MIGRATION.md`.
-
 # Production install (systemd + host Nginx)
 
 Step-by-step install of Dokku Control Panel on the **same host that runs Dokku 0.38.x**, using two
@@ -27,7 +23,7 @@ Browser ─HTTPS─▶ Nginx (host) ─▶ 127.0.0.1:3000  dokku-panel.service  
 > - **Do not expose port 3000 publicly.** The app binds to `127.0.0.1`; only Nginx talks to it.
 > - Nothing in this repository changes your system for you. Every command below is run by you, as
 >   root (or with `sudo`), after you have read it.
-> - Never set `USE_FIXTURES=true` on a real server (it is ignored in production builds anyway).
+> - Never set `USE_FIXTURES=true` on a real server.
 
 The privilege model in one paragraph: the web process has **no** Dokku privileges. Every Dokku call
 goes to the executor, which can only run a fixed allowlist of operations with re-validated
@@ -39,8 +35,7 @@ Full model, threats and the list of operations that are deliberately _not_ avail
 
 - Linux with systemd, Dokku **0.38.x** installed and working (`dokku version`).
 - A built `dokku-panel` binary (`make build-linux-amd64` / `arm64`) — the web process needs **no Node.js**.
-- **Node.js ≥ 24** only for the privileged **executor** (`executor/`), until a Go executor ships.
-  Check: `command -v node` — `dokku-panel-executor.service` assumes `/usr/bin/node`.
+- Both services use the same Go binary. Node.js and pnpm are needed only on the build machine.
 - A DNS name for the UI (e.g. `dokku-panel.example.com`) and a TLS certificate for it.
 
 ## 1. Create users and groups
@@ -122,8 +117,7 @@ cd /opt/dokku-panel
 make build-linux-amd64   # or make build-linux-arm64 / make build
 install -m 0755 dokku-panel-linux-amd64 /opt/dokku-panel/dokku-panel   # adjust arch
 
-# Executor still needs its Node sources (no npm install required for executor/).
-# Keep the repo tree readable by the executor user under /opt/dokku-panel/executor.
+# The executor unit runs /opt/dokku-panel/dokku-panel executor. No Node sources are needed.
 ```
 
 Or use `sudo ./scripts/install.sh` after building the binary in the repo root.
@@ -265,3 +259,20 @@ sudo systemctl restart dokku-panel-executor dokku-panel
 | Executor fails with `EACCES` on the audit log     | `/var/log/dokku-panel` must be writable by `dokku-panel-executor` (created by `LogsDirectory=`).                      |
 | Every user is rate-limited together               | The client address seen by the app is Nginx's. Keep `X-Forwarded-For` depth consistent with your proxy.         |
 | Live logs appear in bursts                        | Nginx buffering: make sure the `/api/apps/` location (with `proxy_buffering off`) is in effect.                 |
+
+## Upgrading from the Node executor
+
+Build and install the new Go binary, replace both systemd units, then run
+`sudo systemctl daemon-reload` and `sudo systemctl restart dokku-panel-executor dokku-panel`.
+The Unix socket protocol, paths, users, and SQLite database remain compatible. Ensure the socket
+parent directory is mode 0750 or stricter; the Go executor rejects world-accessible directories.
+Keep the web environment file root-owned mode 0600, separately from executor.env.
+After the new services are healthy, the old Node executor source and Node runtime are unnecessary
+unless that host also builds the frontend.
+
+## Remote SSH targets
+
+The default web unit limits outbound IP traffic to localhost. Add explicit `IPAddressAllow=`
+entries for remote target addresses in a systemd override before using remote SSH servers.
+The existing SSH client currently skips host-key verification; use it only where the network
+is trusted until host-key pinning/known_hosts management is implemented.

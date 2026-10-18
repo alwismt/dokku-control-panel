@@ -1,10 +1,10 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { TriangleAlertIcon } from '$lib/icons.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { TriangleAlertIcon } from '#lib/icons.ts';
 
 	interface Props {
 		open: boolean;
@@ -85,7 +85,9 @@
 			{#if confirmText}
 				<div class="grid gap-1.5">
 					<Label for="confirm-text" class="text-xs text-muted-foreground">
-						Type <code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground">{confirmText}</code>
+						Type <code class="rounded bg-muted px-1 py-0.5 font-mono text-foreground"
+							>{confirmText}</code
+						>
 						to confirm
 					</Label>
 					<Input
@@ -107,7 +109,9 @@
 					type="submit"
 					variant={destructive ? 'destructive' : 'default'}
 					disabled={!canConfirm}
-					class={destructive ? 'bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive/80' : ''}
+					class={destructive
+						? 'bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive/80'
+						: ''}
 				>
 					{pending ? 'Working…' : confirmLabel}
 				</Button>

@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
-	import { submitAction } from '$lib/helpers/actions.ts';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import ConfirmDialog from '#lib/components/shared/ConfirmDialog.svelte';
+	import { submitAction } from '#lib/helpers/actions.ts';
 	import {
 		EllipsisIcon,
 		ExternalLinkIcon,
@@ -12,7 +12,7 @@
 		RotateCwIcon,
 		SquareIcon,
 		Trash2Icon
-	} from '$lib/icons.ts';
+	} from '#lib/icons.ts';
 
 	interface Props {
 		app: {
@@ -50,9 +50,11 @@
 			{ name: app.name, confirmName: app.name },
 			{ toast: false, refresh: false }
 		);
-		if (outcome.ok) {
+		if (outcome.ok && outcome.data?.jobId) {
 			// Always land on the apps list so the live destroy log panel can show.
-			await goto(afterDelete ?? '/apps', { invalidateAll: true });
+			await goto(`${afterDelete ?? '/apps'}?job=${encodeURIComponent(outcome.data.jobId)}`, {
+				invalidateAll: true
+			});
 		}
 	}
 </script>

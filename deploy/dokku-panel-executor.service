@@ -41,17 +41,17 @@ Group=dokku-panel-socket
 #SupplementaryGroups=docker
 
 # The code must NOT be writable by the web user or the executor user (owned by an admin account).
-WorkingDirectory=/opt/dokku-panel/executor
-EnvironmentFile=/etc/dokku-panel/executor.env
-Environment=NODE_ENV=production
+WorkingDirectory=/opt/dokku-panel
+EnvironmentFile=-/opt/dokku-panel/executor.env
+EnvironmentFile=-/etc/dokku-panel/executor.env
 # Socket: /run/dokku-panel/executor.sock (directory created by RuntimeDirectory below).
 Environment=EXECUTOR_SOCKET=/run/dokku-panel/executor.sock
 Environment=EXECUTOR_SOCKET_MODE=660
 Environment=EXECUTOR_AUDIT_LOG=/var/log/dokku-panel/executor-audit.log
 Environment=DOKKU_BIN=/usr/bin/dokku
 
-# Node.js >= 24 runs the TypeScript sources directly; the executor has no dependencies.
-ExecStart=/usr/bin/node src/server.ts
+# The same Go binary runs as a separate process with its own service identity.
+ExecStart=/opt/dokku-panel/dokku-panel executor
 Restart=on-failure
 RestartSec=3
 # The executor terminates running `dokku logs -t` children when it stops.
@@ -87,7 +87,8 @@ RestrictNamespaces=true
 RestrictRealtime=true
 LockPersonality=true
 SystemCallArchitectures=native
-# Do NOT set RestrictSUIDSGID=true (breaks sudo) or MemoryDenyWriteExecute=true (breaks V8).
+# Do NOT set RestrictSUIDSGID=true (breaks sudo).
+MemoryDenyWriteExecute=true
 #
 # Optional, stricter, UNTESTED across distributions: sudo needs CAP_SETUID/CAP_SETGID (+ CAP_AUDIT_WRITE
 # with PAM auditing). If you enable this and see sudo/PAM errors in `journalctl -u dokku-panel-executor`,

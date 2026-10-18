@@ -3,6 +3,7 @@ package dokku
 import (
 	"context"
 	"regexp"
+	"strings"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 )
@@ -38,6 +39,12 @@ func FailureToError(op string, result ExecResult) *Error {
 		return &Error{Code: "FAILED", Message: "Output of " + op + " exceeded the size limit"}
 	}
 	detail := security.RedactSecretsInText(CleanErrorText(result.Stderr + "\n" + result.Stdout))
+	classification := detail
+	// Config commands may echo arbitrary values, including values with non-secret key names.
+	// Never use their output as an error message sent to the browser or audit log.
+	if strings.HasPrefix(op, "config.") {
+		detail = ""
+	}
 	msg := detail
 	if msg == "" {
 		msg = "Operation " + op + " failed"
@@ -45,16 +52,16 @@ func FailureToError(op string, result ExecResult) *Error {
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
-	if matched, _ := regexp.MatchString(`(?i)does not exist|not found|no such|unknown (app|service)`, detail); matched {
-		if matched, _ := regexp.MatchString(`(?i)command .*not found|is not a dokku command`, detail); matched {
+	if matched, _ := regexp.MatchString(`(?i)does not exist|not found|no such|unknown (app|service)`, classification); matched {
+		if matched, _ := regexp.MatchString(`(?i)command .*not found|is not a dokku command`, classification); matched {
 			return &Error{Code: "PLUGIN_MISSING", Message: msg}
 		}
 		return &Error{Code: "NOT_FOUND", Message: msg}
 	}
-	if matched, _ := regexp.MatchString(`(?i)already (taken|exists|in use)`, detail); matched {
+	if matched, _ := regexp.MatchString(`(?i)already (taken|exists|in use)`, classification); matched {
 		return &Error{Code: "ALREADY_EXISTS", Message: msg}
 	}
-	if matched, _ := regexp.MatchString(`(?i)is not a dokku command`, detail); matched {
+	if matched, _ := regexp.MatchString(`(?i)is not a dokku command`, classification); matched {
 		return &Error{Code: "PLUGIN_MISSING", Message: msg}
 	}
 	return &Error{Code: "FAILED", Message: msg}

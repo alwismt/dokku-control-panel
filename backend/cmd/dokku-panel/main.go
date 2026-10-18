@@ -13,18 +13,43 @@ import (
 	"github.com/alwismt/dokku-control-panel/backend/internal/api"
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
 	"github.com/alwismt/dokku-control-panel/backend/internal/db"
+	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
 )
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "usage: dokku-panel serve")
+	if len(os.Args) != 2 || (os.Args[1] != "serve" && os.Args[1] != "executor") {
+		fmt.Fprintln(os.Stderr, "usage: dokku-panel serve|executor")
 		os.Exit(2)
 	}
-	if err := serve(); err != nil {
+	run := serve
+	if os.Args[1] == "executor" {
+		run = runExecutor
+	}
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
+
+func runExecutor() error {
+	cfg, err := executor.LoadSocketConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	server, err := executor.StartSocketServer(cfg)
+	if err != nil {
+		return err
+	}
+	defer server.Close()
+	log.Printf("dokku-panel executor listening on %s", cfg.SocketPath)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	return nil
+}
 func serve() error {
+	if os.Geteuid() == 0 {
+		return fmt.Errorf("the web server must run as an unprivileged user")
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -36,6 +61,7 @@ func serve() error {
 	}
 	defer database.Close()
 	srvAPI := api.New(database, cfg)
+	defer srvAPI.Executor.Close()
 	if path, err := srvAPI.Auth.EnsureSetupToken(ctx); err != nil {
 		return err
 	} else if path != "" {

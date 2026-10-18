@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
+
 	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import * as Select from '$lib/components/ui/select/index.js';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
 	import {
 		CopyIcon,
 		DownloadIcon,
@@ -13,8 +15,8 @@
 		PlayIcon,
 		RefreshCwIcon,
 		UnplugIcon
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 
 	interface Props {
 		/** Related Dokku app when known; omitted for standalone Docker overview. */
@@ -102,11 +104,9 @@
 		disconnect();
 		errorMessage = null;
 		connection = 'connecting';
-		const params = new URLSearchParams({ lines: lineCount });
+		const params = new SvelteURLSearchParams({ lines: lineCount });
 		if (appName) params.set('app', appName);
-		const es = new EventSource(
-			`/api/containers/logs/${encodeURIComponent(containerId)}?${params}`
-		);
+		const es = new EventSource(`/api/containers/logs/${encodeURIComponent(containerId)}?${params}`);
 		source = es;
 
 		es.addEventListener('ready', () => {

@@ -1,20 +1,20 @@
 <script lang="ts">
-	import { toastEnhance } from '$lib/helpers/actions.ts';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import ContainerLogsDialog from '$lib/components/applications/ContainerLogsDialog.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
+	import { toastEnhance } from '#lib/helpers/actions.ts';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import EmptyState from '#lib/components/shared/EmptyState.svelte';
+	import ContainerLogsDialog from '#lib/components/applications/ContainerLogsDialog.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
 	import {
 		BoxesIcon,
 		ChevronDownIcon,
 		NetworkIcon,
 		RefreshCwIcon,
 		TerminalIcon
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
-	import type { AppInfrastructure, InfrastructureRelationship } from '$lib/infrastructure/types.ts';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
+	import type { AppInfrastructure, InfrastructureRelationship } from '#lib/infrastructure/types.ts';
 
 	type SettledInfra =
 		| { ok: true; data: AppInfrastructure }
@@ -178,8 +178,7 @@
 										<p class="font-mono text-[0.6875rem] text-muted-foreground">
 											{rel.publishedPorts
 												.map(
-													(p) =>
-														`${p.hostIp || '*'}:${p.hostPort}→${p.containerPort}/${p.protocol}`
+													(p) => `${p.hostIp || '*'}:${p.hostPort}→${p.containerPort}/${p.protocol}`
 												)
 												.join(', ')}
 										</p>
@@ -207,10 +206,7 @@
 										}}
 									>
 										<ChevronDownIcon
-											class={cn(
-												'size-3.5 transition-transform',
-												expanded[rel.id] && 'rotate-180'
-											)}
+											class={cn('size-3.5 transition-transform', expanded[rel.id] && 'rotate-180')}
 										/>
 										Evidence
 									</Button>
@@ -218,10 +214,15 @@
 							</div>
 
 							{#if rel.routing.length > 0}
-								<ol class="mt-2 flex flex-wrap items-center gap-1 text-[0.6875rem] text-muted-foreground">
+								<ol
+									class="mt-2 flex flex-wrap items-center gap-1 text-[0.6875rem] text-muted-foreground"
+								>
 									{#each rel.routing as hop, i (i)}
 										{#if i > 0}<span class="text-muted-foreground/60">→</span>{/if}
-										<li class="rounded border bg-background/60 px-1.5 py-0.5 font-mono" title={hop.detail}>
+										<li
+											class="rounded border bg-background/60 px-1.5 py-0.5 font-mono"
+											title={hop.detail}
+										>
 											{hop.label}
 										</li>
 									{/each}
@@ -234,7 +235,9 @@
 										<li>
 											<p class="font-medium">{item.summary}</p>
 											{#if item.detail}
-												<p class="mt-0.5 font-mono text-[0.6875rem] text-muted-foreground break-all">
+												<p
+													class="mt-0.5 font-mono text-[0.6875rem] break-all text-muted-foreground"
+												>
 													{item.detail}
 												</p>
 											{/if}
@@ -268,7 +271,7 @@
 
 {#if logsContainer}
 	<ContainerLogsDialog
-		appName={appName}
+		{appName}
 		containerId={logsContainer.id}
 		containerName={logsContainer.name}
 		onClose={() => {

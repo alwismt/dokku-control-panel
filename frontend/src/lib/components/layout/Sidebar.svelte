@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import Logo from '$lib/components/shared/Logo.svelte';
-	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
-	import * as Avatar from '$lib/components/ui/avatar/index.js';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { submitAction } from '$lib/helpers/actions.ts';
-	import { initials } from '$lib/helpers/format.ts';
+	import { page, navigating } from '$app/state';
+	import Logo from '#lib/components/shared/Logo.svelte';
+	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import * as Avatar from '#lib/components/ui/avatar/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { submitAction } from '#lib/helpers/actions.ts';
+	import { initials } from '#lib/helpers/format.ts';
 	import {
 		ChevronDownIcon,
 		LogOutIcon,
@@ -14,8 +14,8 @@
 		PanelLeftOpenIcon,
 		PlusIcon,
 		ServerIcon
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 	import { NAV_ITEMS, isActive } from './nav.ts';
 
 	interface ServerOption {
@@ -30,11 +30,11 @@
 		/** Mobile drawer variant: never collapsed, no collapse toggle. */
 		mobile?: boolean;
 		server: {
-			connected: boolean;
+			connected: boolean | null;
 			fixtures: boolean;
 			dokkuVersion: string | null;
 		};
-		activeServer: ServerOption;
+		activeServer: Omit<ServerOption, 'kind'>;
 		servers: ServerOption[];
 		user: { name: string; email: string };
 		ontoggle?: () => void;
@@ -54,7 +54,13 @@
 
 	const isCollapsed = $derived(collapsed && !mobile);
 	const status = $derived(
-		server.connected ? (server.fixtures ? 'fixtures' : 'connected') : 'disconnected'
+		server.connected === null
+			? 'checking'
+			: server.connected
+				? server.fixtures
+					? 'fixtures'
+					: 'connected'
+				: 'disconnected'
 	);
 
 	async function switchServer(serverId: string) {
@@ -91,7 +97,7 @@
 	<!-- Primary navigation -->
 	<ul class="flex flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-2">
 		{#each NAV_ITEMS as item (item.href)}
-			{@const active = isActive(page.url.pathname, item)}
+			{@const active = isActive(navigating.to?.url.pathname ?? page.url.pathname, item)}
 			{@const Icon = item.icon}
 			<li>
 				{#if isCollapsed}
@@ -101,6 +107,8 @@
 								<a
 									{...props}
 									href={item.href}
+									data-sveltekit-preload-code="hover"
+									onclick={onnavigate}
 									aria-label={item.label}
 									aria-current={active ? 'page' : undefined}
 									class={cn(
@@ -150,14 +158,22 @@
 							<span
 								class={cn(
 									'size-2.5 rounded-full',
-									server.connected ? 'bg-success shadow-[0_0_8px] shadow-success/60' : 'bg-destructive'
+									server.connected === null
+										? 'animate-pulse bg-muted-foreground'
+										: server.connected
+											? 'bg-success shadow-[0_0_8px] shadow-success/60'
+											: 'bg-destructive'
 								)}
 							></span>
 						</a>
 					{/snippet}
 				</Tooltip.Trigger>
 				<Tooltip.Content side="right">
-					{server.connected ? `Connected · ${activeServer.name}` : 'Dokku unreachable'}
+					{server.connected === null
+						? 'Checking connection…'
+						: server.connected
+							? `Connected · ${activeServer.name}`
+							: 'Dokku unreachable'}
 				</Tooltip.Content>
 			</Tooltip.Root>
 
@@ -177,14 +193,17 @@
 						<button
 							{...props}
 							type="button"
+							aria-label="Switch server"
 							class="flex w-full items-center gap-3 rounded-lg border bg-background/40 px-3 py-2.5 text-left transition-colors hover:bg-sidebar-accent"
 						>
 							<span
 								class={cn(
 									'size-2 shrink-0 rounded-full',
-									server.connected
-										? 'bg-success shadow-[0_0_8px] shadow-success/60'
-										: 'bg-destructive'
+									server.connected === null
+										? 'animate-pulse bg-muted-foreground'
+										: server.connected
+											? 'bg-success shadow-[0_0_8px] shadow-success/60'
+											: 'bg-destructive'
 								)}
 							></span>
 							<span class="min-w-0 flex-1">
@@ -196,7 +215,7 @@
 											· {activeServer.host}
 										{/if}
 									{:else}
-										Disconnected
+										{server.connected === null ? 'Checking…' : 'Disconnected'}
 									{/if}
 								</span>
 							</span>

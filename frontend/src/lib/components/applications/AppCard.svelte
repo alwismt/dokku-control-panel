@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { Application } from '$lib/server/dokku/types.ts';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
+	import type { Application } from '#lib/api/types.ts';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import AppActionsMenu from './AppActionsMenu.svelte';
-	import { BoxesIcon, GlobeIcon, LockIcon } from '$lib/icons.ts';
-	import { plural } from '$lib/helpers/format.ts';
+	import { BoxesIcon, GlobeIcon, LockIcon } from '#lib/icons.ts';
+	import { plural } from '#lib/helpers/format.ts';
 
 	interface Props {
 		app: Application;
@@ -25,7 +25,9 @@
 	class="group relative flex flex-col gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/40"
 >
 	<div class="flex items-start gap-3">
-		<div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
+		<div
+			class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary"
+		>
 			<BoxesIcon class="size-[1.125rem]" />
 		</div>
 		<div class="min-w-0 flex-1">

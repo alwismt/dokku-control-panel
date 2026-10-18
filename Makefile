@@ -22,7 +22,7 @@ dev: ## Run Go API (:8080) + Vite HMR (:5173) with USE_FIXTURES
 	cd $(FRONTEND) && $(PNPM) dev --host 127.0.0.1 --port 5173
 
 frontend-build:
-	cd $(FRONTEND) && $(PNPM) install --frozen-lockfile || $(PNPM) install
+	cd $(FRONTEND) && $(PNPM) install --frozen-lockfile
 	cd $(FRONTEND) && $(PNPM) build
 
 sync-embed: frontend-build
@@ -48,8 +48,9 @@ build-all: build-linux-amd64 build-linux-arm64 ## Cross-compile Linux AMD64 + AR
 
 test: ## Go tests + frontend unit tests
 	$(GO) test ./...
-	cd $(FRONTEND) && $(PNPM) test:unit -- --run || true
-	cd executor && node --test "src/**/*.test.ts" || true
+	cd $(FRONTEND) && $(PNPM) check
+	cd $(FRONTEND) && $(PNPM) test:unit
+	cd $(FRONTEND) && $(PNPM) lint
 
 clean:
 	rm -f $(BIN) $(BIN)-linux-amd64 $(BIN)-linux-arm64

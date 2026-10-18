@@ -7,4 +7,10 @@ bun.lockb
 
 # Miscellaneous
 /static/
-/drizzle/
+
+
+# Generated artifacts
+.svelte-kit/
+build/
+test-results/
+playwright-report/

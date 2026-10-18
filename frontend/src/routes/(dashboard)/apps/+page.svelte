@@ -1,17 +1,22 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
-	import PageHeader from '$lib/components/shared/PageHeader.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import AppCard from '$lib/components/applications/AppCard.svelte';
-	import AppActionsMenu from '$lib/components/applications/AppActionsMenu.svelte';
-	import CreateAppDialog from '$lib/components/applications/CreateAppDialog.svelte';
-	import OperationProgress from '$lib/components/shared/OperationProgress.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import * as Table from '$lib/components/ui/table/index.js';
-	import { preferences } from '$lib/stores/preferences.svelte.ts';
+	import type { Application, OperationJobSnapshot } from '#lib/api/types.ts';
+	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+	import { okSettled, failSettled } from '#lib/api/settle.ts';
+
+	import { invalidateAll } from '#lib/api/resource.svelte.ts';
+	import PageHeader from '#lib/components/shared/PageHeader.svelte';
+	import EmptyState from '#lib/components/shared/EmptyState.svelte';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import AppCard from '#lib/components/applications/AppCard.svelte';
+	import AppActionsMenu from '#lib/components/applications/AppActionsMenu.svelte';
+	import CreateAppDialog from '#lib/components/applications/CreateAppDialog.svelte';
+	import OperationProgress from '#lib/components/shared/OperationProgress.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
+	import { preferences } from '#lib/stores/preferences.svelte.ts';
 	import {
 		BoxesIcon,
 		LayoutGridIcon,
@@ -20,11 +25,22 @@
 		PlusIcon,
 		RefreshCwIcon,
 		SearchIcon
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data: routeData }: PageProps = $props();
+	const data = $derived({
+		...withConnection(routeData),
+		apps: routeData.listResource.promise.then(
+			(r) => okSettled(r.apps),
+			(e) => failSettled<Application[]>(e)
+		),
+		activeJobs: routeData.listResource.promise.then(
+			(r) => okSettled(r.jobs),
+			(e) => failSettled<OperationJobSnapshot[]>(e)
+		)
+	});
 
 	// svelte-ignore state_referenced_locally
 	let query = $state(data.q);
@@ -63,11 +79,19 @@
 	}
 </script>
 
+<ResourceLifecycle resources={[routeData.listResource]} />
+
 <svelte:head><title>Applications · Dokku Control Panel</title></svelte:head>
 
 <PageHeader title="Applications" description="Every Dokku app on this server">
 	{#snippet actions()}
-		<Button variant="outline" size="lg" onclick={refresh} disabled={refreshing} aria-label="Refresh">
+		<Button
+			variant="outline"
+			size="lg"
+			onclick={refresh}
+			disabled={refreshing}
+			aria-label="Refresh"
+		>
 			<RefreshCwIcon class={refreshing ? 'animate-spin' : ''} />
 		</Button>
 		<Button size="lg" onclick={() => (createOpen = true)}><PlusIcon /> Create application</Button>
@@ -76,9 +100,13 @@
 
 {#await data.activeJobs then activeJobs}
 	{@const serverJobs = activeJobs.ok ? activeJobs.data : []}
-	{@const jobIds = [...new Set([...sessionJobIds, ...serverJobs.map((j) => j.id)])].filter(
-		(id) => !dismissedJobIds.includes(id)
-	)}
+	{@const jobIds = [
+		...new Set([
+			...sessionJobIds,
+			...(data.jobId ? [data.jobId] : []),
+			...serverJobs.map((j) => j.id)
+		])
+	].filter((id) => !dismissedJobIds.includes(id))}
 	{#if jobIds.length > 0}
 		<div class="mb-4 space-y-3">
 			{#each jobIds as jobId (jobId)}
@@ -106,7 +134,11 @@
 				class="h-8 pl-8"
 			/>
 		</div>
-		<div role="group" aria-label="Filter by status" class="flex flex-wrap gap-1 rounded-lg border bg-card p-0.5">
+		<div
+			role="group"
+			aria-label="Filter by status"
+			class="flex flex-wrap gap-1 rounded-lg border bg-card p-0.5"
+		>
 			{#each FILTERS as filter (filter.id)}
 				<button
 					type="button"
@@ -123,7 +155,11 @@
 		</div>
 	</div>
 
-	<div role="group" aria-label="View" class="flex gap-0.5 self-start rounded-lg border bg-card p-0.5">
+	<div
+		role="group"
+		aria-label="View"
+		class="flex gap-0.5 self-start rounded-lg border bg-card p-0.5"
+	>
 		<Button
 			variant={preferences.appsView === 'cards' ? 'secondary' : 'ghost'}
 			size="icon"
@@ -154,11 +190,13 @@
 {#await data.apps}
 	{#if preferences.appsView === 'cards'}
 		<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-			{#each { length: 6 } as _, i (i)}
+			{#each { length: 6 }}
 				<div class="space-y-4 rounded-xl border bg-card p-4">
 					<div class="flex gap-3">
 						<Skeleton class="size-10 rounded-lg" />
-						<div class="flex-1 space-y-2"><Skeleton class="h-4 w-32" /><Skeleton class="h-5 w-20" /></div>
+						<div class="flex-1 space-y-2">
+							<Skeleton class="h-4 w-32" /><Skeleton class="h-5 w-20" />
+						</div>
 					</div>
 					<Skeleton class="h-3 w-48" />
 				</div>
@@ -166,7 +204,7 @@
 		</div>
 	{:else}
 		<div class="space-y-2 rounded-xl border bg-card p-4">
-			{#each { length: 5 } as _, i (i)}<Skeleton class="h-9 w-full" />{/each}
+			{#each { length: 5 }}<Skeleton class="h-9 w-full" />{/each}
 		</div>
 	{/if}
 {:then res}
@@ -254,14 +292,18 @@
 										<span class="text-muted-foreground">—</span>
 									{/if}
 								</Table.Cell>
-								<Table.Cell class="hidden font-mono text-[0.6875rem] text-muted-foreground lg:table-cell">
+								<Table.Cell
+									class="hidden font-mono text-[0.6875rem] text-muted-foreground lg:table-cell"
+								>
 									{app.processes.length
 										? app.processes.map((p) => `${p.type}×${p.quantity}`).join(' · ')
 										: '—'}
 								</Table.Cell>
 								<Table.Cell class="hidden sm:table-cell">
 									{#if app.sslEnabled}
-										<span class="inline-flex items-center gap-1 text-success"><LockIcon class="size-3" /> On</span>
+										<span class="inline-flex items-center gap-1 text-success"
+											><LockIcon class="size-3" /> On</span
+										>
 									{:else}
 										<span class="text-muted-foreground">Off</span>
 									{/if}

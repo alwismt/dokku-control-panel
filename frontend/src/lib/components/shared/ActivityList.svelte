@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { ActivityEntry } from '$lib/server/services/activity.ts';
+	import type { ActivityEntry } from '#lib/api/types.ts';
 	import StatusBadge from './StatusBadge.svelte';
 	import EmptyState from './EmptyState.svelte';
-	import { describeAction, formatDateTime, timeAgo } from '$lib/helpers/format.ts';
+	import { describeAction, formatDateTime, timeAgo } from '#lib/helpers/format.ts';
 	import {
 		ActivityIcon,
 		BoxesIcon,
@@ -10,8 +10,8 @@
 		ShieldCheckIcon,
 		UserRoundIcon,
 		type IconComponent
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 
 	/** Dates arrive as `Date` (devalue) but accept strings for safety. */
 	type Entry = Omit<ActivityEntry, 'createdAt'> & { createdAt: Date | string };
@@ -72,17 +72,23 @@
 				<span
 					class={cn(
 						'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md',
-						entry.result === 'error' ? 'bg-destructive/12 text-destructive' : 'bg-muted text-muted-foreground'
+						entry.result === 'error'
+							? 'bg-destructive/12 text-destructive'
+							: 'bg-muted text-muted-foreground'
 					)}
 				>
 					<Icon class="size-3.5" />
 				</span>
 				<div class="min-w-0 flex-1 space-y-0.5">
 					<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-						<span class="text-xs font-medium">{describeAction(entry.action, entry.resourceType)}</span>
+						<span class="text-xs font-medium"
+							>{describeAction(entry.action, entry.resourceType)}</span
+						>
 						{#if entry.resourceName && !scoped}
 							{#if link}
-								<a href={link} class="font-mono text-xs text-primary hover:underline">{entry.resourceName}</a>
+								<a href={link} class="font-mono text-xs text-primary hover:underline"
+									>{entry.resourceName}</a
+								>
 							{:else}
 								<span class="font-mono text-xs text-muted-foreground">{entry.resourceName}</span>
 							{/if}

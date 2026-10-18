@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sync"
 	"time"
 
@@ -20,22 +21,22 @@ type OperationJobs struct {
 }
 
 type OperationJob struct {
-	ID            string  `json:"id"`
-	ServerID      string  `json:"serverId"`
-	Kind          string  `json:"kind"`
-	Plugin        *string `json:"plugin"`
-	ResourceName  string  `json:"resourceName"`
-	Status        string  `json:"status"`
-	Phase         string  `json:"phase"`
-	Logs          string  `json:"logs"`
-	Error         *string `json:"error"`
-	RedirectTo    string  `json:"redirectTo"`
-	CreatedBy     *string `json:"createdBy"`
-	CreatedAt     string  `json:"createdAt"`
-	UpdatedAt     string  `json:"updatedAt"`
-	FinishedAt    *string `json:"finishedAt"`
-	Live          bool    `json:"live"`
-	SuccessMessage string `json:"successMessage"`
+	ID             string  `json:"id"`
+	ServerID       string  `json:"serverId"`
+	Kind           string  `json:"kind"`
+	Plugin         *string `json:"plugin"`
+	ResourceName   string  `json:"resourceName"`
+	Status         string  `json:"status"`
+	Phase          string  `json:"phase"`
+	Logs           string  `json:"logs"`
+	Error          *string `json:"error"`
+	RedirectTo     string  `json:"redirectTo"`
+	CreatedBy      *string `json:"createdBy"`
+	CreatedAt      string  `json:"createdAt"`
+	UpdatedAt      string  `json:"updatedAt"`
+	FinishedAt     *string `json:"finishedAt"`
+	Live           bool    `json:"live"`
+	SuccessMessage string  `json:"successMessage"`
 }
 
 func NewOperationJobs(db *sql.DB, exec *executor.Executor) *OperationJobs {
@@ -50,92 +51,97 @@ func (o *OperationJobs) Start(ctx context.Context, kind, plugin, resourceName, r
 	if plugin != "" {
 		pluginPtr = &plugin
 	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	_, err := o.DB.ExecContext(ctx, `INSERT INTO operation_jobs (id, server_id, kind, plugin, resource_name, status, phase, logs, redirect_to, created_by, created_at, updated_at)
 		VALUES (?,?,?,?,?,'queued','queued','',?,?,?,?)`,
 		id, serverID, kind, pluginPtr, resourceName, redirectTo, actorID(actor), now, now)
 	if err != nil {
 		return "", err
 	}
-	o.mu.Lock()
 	o.live[id] = true
-	o.mu.Unlock()
-	go o.run(id, kind, plugin, resourceName, actor)
+	go o.run(id, serverID, kind, plugin, resourceName, actor)
 	return id, nil
 }
 
-func (o *OperationJobs) run(id, kind, plugin, name string, actor *Actor) {
-	ctx := context.Background()
+func (o *OperationJobs) run(id, serverID, kind, plugin, name string, actor *Actor) {
+	defer func() { o.mu.Lock(); delete(o.live, id); o.mu.Unlock() }()
+	ctx := serverctx.WithServerID(context.Background(), serverID)
 	o.set(ctx, id, "running", "starting", "", nil)
-	meta := executor.RequestMeta{Actor: "", RequestID: id}
+	meta := executor.RequestMeta{RequestID: id, ServerID: serverID}
 	if actor != nil {
 		meta.Actor = actor.Email
 	}
+	var logErr error
+	var logMu sync.Mutex
 	appendLog := func(line string) {
-		_, _ = o.DB.ExecContext(ctx, `UPDATE operation_jobs SET logs = substr(logs || ?, -20000), updated_at=? WHERE id=?`, line, time.Now().UnixMilli(), id)
+		logMu.Lock()
+		defer logMu.Unlock()
+		line = security.RedactSecretsInText(security.StripANSI(line))
+		_, err := o.DB.ExecContext(ctx, `UPDATE operation_jobs SET logs = substr(logs || ?, -20000), updated_at=? WHERE id=?`, line, time.Now().UnixMilli(), id)
+		if err != nil {
+			logErr = err
+		}
+	}
+	progress := security.NewLogRedactor(appendLog)
+	stream := func(op, phase string, args map[string]any) error {
+		o.set(ctx, id, "running", phase, "", nil)
+		done := make(chan executor.StreamEnd, 1)
+		handle, err := o.Exec.OpenStream(op, args, executor.StreamHandlers{
+			OnData: func(c executor.StreamChunk) { progress.Write(c.Stream, c.Data) },
+			OnEnd:  func(end executor.StreamEnd) { done <- end },
+		}, meta)
+		if err != nil {
+			return err
+		}
+		end := <-done
+		handle.Close()
+		progress.Flush()
+		if end.Reason == "exit" && end.ExitCode != nil && *end.ExitCode == 0 {
+			return nil
+		}
+		if end.Error != "" {
+			return fmt.Errorf("%s", end.Error)
+		}
+		if end.Reason == "timeout" {
+			return fmt.Errorf("Operation %s timed out", op)
+		}
+		if end.ExitCode != nil {
+			return fmt.Errorf("Operation %s failed (exit %d)", op, *end.ExitCode)
+		}
+		return fmt.Errorf("Operation %s ended before completion (%s)", op, end.Reason)
 	}
 	var err error
 	switch kind {
 	case "app.create":
-		o.set(ctx, id, "running", "creating", "", nil)
-		handle, e := o.Exec.OpenStream("apps.create", map[string]any{"app": name}, executor.StreamHandlers{
-			OnData: func(c executor.StreamChunk) { appendLog(c.Data) },
-			OnEnd:  func(end executor.StreamEnd) {},
-		}, meta)
-		if e != nil {
-			err = e
-		} else {
-			// wait briefly for stream completion via polling status in fixtures/local
-			time.Sleep(200 * time.Millisecond)
-			handle.Close()
-		}
+		err = stream("apps.create", "creating_app", map[string]any{"app": name})
 	case "app.destroy":
-		o.set(ctx, id, "running", "destroying", "", nil)
-		handle, e := o.Exec.OpenStream("apps.destroy", map[string]any{"app": name}, executor.StreamHandlers{
-			OnData: func(c executor.StreamChunk) { appendLog(c.Data) },
-			OnEnd:  func(end executor.StreamEnd) {},
-		}, meta)
-		if e != nil {
-			err = e
-		} else {
-			time.Sleep(200 * time.Millisecond)
-			handle.Close()
-		}
-	case "service.provision":
-		o.set(ctx, id, "running", "provisioning", "", nil)
-		res, e := o.Exec.Execute(ctx, "service.create", map[string]any{"plugin": plugin, "name": name}, meta)
-		if e != nil {
-			err = e
-		} else if !res.Ok {
-			err = dokku.FailureToError("service.create", dokku.ExecResult{Ok: res.Ok, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, TimedOut: res.TimedOut, Truncated: res.Truncated, DurationMs: res.DurationMs})
-		} else {
-			appendLog(res.Stdout + res.Stderr)
-		}
+		err = stream("apps.destroy", "destroying_app", map[string]any{"app": name})
 	case "service.destroy":
-		o.set(ctx, id, "running", "destroying", "", nil)
-		handle, e := o.Exec.OpenStream("service.destroy", map[string]any{"plugin": plugin, "name": name}, executor.StreamHandlers{
-			OnData: func(c executor.StreamChunk) { appendLog(c.Data) },
-			OnEnd:  func(end executor.StreamEnd) {},
-		}, meta)
-		if e != nil {
-			err = e
-		} else {
-			time.Sleep(200 * time.Millisecond)
-			handle.Close()
+		err = stream("service.destroy", "destroying_service", map[string]any{"plugin": plugin, "name": name})
+	case "service.provision":
+		o.set(ctx, id, "running", "creating_service", "", nil)
+		var res executor.ExecResult
+		res, err = o.Exec.Execute(ctx, "service.create", map[string]any{"plugin": plugin, "name": name}, meta)
+		appendLog(res.Stdout + res.Stderr)
+		if err == nil && !res.Ok {
+			err = dokku.FailureToError("service.create", dokku.ExecResult{Ok: res.Ok, ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr, TimedOut: res.TimedOut, Truncated: res.Truncated})
 		}
 	default:
-		err = &dokku.Error{Code: "VALIDATION", Message: "Unknown job kind"}
+		err = fmt.Errorf("Unknown job kind")
+	}
+	if err == nil {
+		err = logErr
 	}
 	if err != nil {
 		msg := security.SafeErrorMessage(err, "Operation failed")
+		appendLog("\n ! " + msg + "\n")
 		o.set(ctx, id, "error", "failed", "", &msg)
 		LogActivity(ctx, o.DB, ActivityInput{Action: kind, ResourceType: "operation", ResourceName: name, Actor: actor, Result: "error", Message: msg})
 	} else {
 		o.set(ctx, id, "success", "done", "", nil)
 		LogActivity(ctx, o.DB, ActivityInput{Action: kind, ResourceType: "operation", ResourceName: name, Actor: actor, Result: "success"})
 	}
-	o.mu.Lock()
-	delete(o.live, id)
-	o.mu.Unlock()
 }
 
 func (o *OperationJobs) set(ctx context.Context, id, status, phase, _ string, errMsg *string) {
@@ -176,6 +182,15 @@ func (o *OperationJobs) Get(ctx context.Context, id string) (*OperationJob, erro
 	o.mu.Lock()
 	j.Live = o.live[id]
 	o.mu.Unlock()
+	if !j.Live && (j.Status == "queued" || j.Status == "running") {
+		msg := "Server process restarted during the operation. Check Dokku before retrying."
+		now := time.Now().UnixMilli()
+		_, err := o.DB.ExecContext(ctx, `UPDATE operation_jobs SET status='error', phase='failed', error=?, updated_at=?, finished_at=? WHERE id=? AND status IN ('queued','running')`, msg, now, now, id)
+		if err != nil {
+			return nil, err
+		}
+		return o.Get(ctx, id)
+	}
 	switch j.Kind {
 	case "app.create":
 		j.SuccessMessage = "Application created"
@@ -197,19 +212,28 @@ func (o *OperationJobs) ListActive(ctx context.Context, serverID string) ([]Oper
 		return nil, err
 	}
 	defer rows.Close()
-	var out []OperationJob
+	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Release the sole SQLite connection before querying/updating individual jobs.
+	rows.Close()
+	out := []OperationJob{}
+	for _, id := range ids {
 		j, err := o.Get(ctx, id)
-		if err == nil {
+		if err != nil {
+			return nil, err
+		}
+		if j.Status == "queued" || j.Status == "running" {
 			out = append(out, *j)
 		}
-	}
-	if out == nil {
-		out = []OperationJob{}
 	}
 	return out, nil
 }

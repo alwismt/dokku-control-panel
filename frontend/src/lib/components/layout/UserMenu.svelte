@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
-	import * as Avatar from '$lib/components/ui/avatar/index.js';
-	import { initials } from '$lib/helpers/format.ts';
-	import { LogOutIcon, SettingsIcon, UserRoundIcon } from '$lib/icons.ts';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import * as Avatar from '#lib/components/ui/avatar/index.js';
+	import { initials } from '#lib/helpers/format.ts';
+	import { LogOutIcon, SettingsIcon, UserRoundIcon } from '#lib/icons.ts';
 
 	interface Props {
 		user: { name: string; email: string };

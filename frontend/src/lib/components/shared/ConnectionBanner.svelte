@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { FlaskConicalIcon, RefreshCwIcon, UnplugIcon } from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	import { invalidateAll } from '#lib/api/resource.svelte.ts';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { FlaskConicalIcon, RefreshCwIcon, UnplugIcon } from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 
 	interface Props {
 		/** `disconnected`: Dokku can't be reached. `fixtures`: dev fixtures are active. */

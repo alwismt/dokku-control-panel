@@ -1,9 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { IconComponent } from '$lib/icons.ts';
-	import { ArrowRightIcon } from '$lib/icons.ts';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import { cn } from '$lib/utils.js';
+	import type { IconComponent } from '#lib/icons.ts';
+	import { ArrowRightIcon } from '#lib/icons.ts';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { cn } from '#lib/utils.js';
 
 	type Tone = 'violet' | 'green' | 'amber' | 'sky' | 'red';
 

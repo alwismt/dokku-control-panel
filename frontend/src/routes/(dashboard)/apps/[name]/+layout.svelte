@@ -1,15 +1,16 @@
 <script lang="ts">
+	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+
 	import { page } from '$app/state';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import AppActionsMenu from '$lib/components/applications/AppActionsMenu.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { submitAction } from '$lib/helpers/actions.ts';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import AppActionsMenu from '#lib/components/applications/AppActionsMenu.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { submitAction } from '#lib/helpers/actions.ts';
 	import {
 		ActivityIcon,
 		BoxesIcon,
 		ExternalLinkIcon,
-		FileTextIcon,
 		GlobeIcon,
 		LockIcon,
 		PlayIcon,
@@ -19,13 +20,20 @@
 		TerminalIcon,
 		VariableIcon,
 		WrenchIcon,
-		RefreshCwIcon,
 		type IconComponent
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 	import type { LayoutProps } from './$types';
 
-	let { data, children }: LayoutProps = $props();
+	let { data: routeData, children }: LayoutProps = $props();
+	const resource = $derived(routeData.appResource);
+	const data = $derived({
+		...withConnection(routeData),
+		...resource.value,
+		app: resource.value?.app ?? null,
+		loadError: resource.error,
+		loadDisconnected: !!resource.error
+	});
 
 	interface Tab {
 		label: string;
@@ -74,6 +82,8 @@
 	}
 </script>
 
+<ResourceLifecycle resources={[resource]} />
+
 <svelte:head><title>{data.name} · Dokku Control Panel</title></svelte:head>
 
 <div class="space-y-6">
@@ -81,7 +91,9 @@
 	<div class="rounded-xl border bg-card">
 		<div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
 			<div class="flex min-w-0 items-start gap-4">
-				<div class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+				<div
+					class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary"
+				>
 					<BoxesIcon class="size-6" />
 				</div>
 				<div class="min-w-0 space-y-1.5">
@@ -108,10 +120,14 @@
 									{/if}
 								</a>
 							{:else}
-								<span class="inline-flex items-center gap-1"><GlobeIcon class="size-3" /> No domain</span>
+								<span class="inline-flex items-center gap-1"
+									><GlobeIcon class="size-3" /> No domain</span
+								>
 							{/if}
 							{#if app.sslEnabled}
-								<span class="inline-flex items-center gap-1 text-success"><LockIcon class="size-3" /> TLS</span>
+								<span class="inline-flex items-center gap-1 text-success"
+									><LockIcon class="size-3" /> TLS</span
+								>
 							{/if}
 						{/if}
 					</div>
@@ -139,7 +155,12 @@
 						<RotateCwIcon class={busy === 'restart' ? 'animate-spin' : ''} /> Restart
 					</Button>
 					{#if running}
-						<Button variant="outline" size="lg" onclick={() => run('stop')} disabled={busy !== null}>
+						<Button
+							variant="outline"
+							size="lg"
+							onclick={() => run('stop')}
+							disabled={busy !== null}
+						>
 							<SquareIcon /> Stop
 						</Button>
 					{:else}
@@ -183,18 +204,5 @@
 		</nav>
 	</div>
 
-	{#if !app}
-		<EmptyState
-			tone="danger"
-			icon={FileTextIcon}
-			title={data.loadDisconnected ? 'Dokku is unreachable' : "Couldn't load this application"}
-			description={data.loadError ?? 'An unexpected error occurred while loading the app.'}
-		>
-			<Button variant="outline" href={base} data-sveltekit-reload>
-				<RefreshCwIcon /> Reload
-			</Button>
-		</EmptyState>
-	{:else}
-		{@render children()}
-	{/if}
+	{@render children()}
 </div>

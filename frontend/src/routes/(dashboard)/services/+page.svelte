@@ -1,20 +1,37 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
-	import PageHeader from '$lib/components/shared/PageHeader.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import CreateServiceDialog from '$lib/components/services/CreateServiceDialog.svelte';
-	import OperationProgress from '$lib/components/shared/OperationProgress.svelte';
-	import { Badge } from '$lib/components/ui/badge/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import { plural } from '$lib/helpers/format.ts';
-	import { DatabaseIcon, PlusIcon, RefreshCwIcon, SearchIcon, ServerIcon } from '$lib/icons.ts';
-	import type { PageProps } from './$types';
-	import type { ServiceListItem } from './+page.server.ts';
+	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+	import { okSettled, failSettled } from '#lib/api/settle.ts';
 
-	let { data }: PageProps = $props();
+	import { invalidateAll } from '#lib/api/resource.svelte.ts';
+	import PageHeader from '#lib/components/shared/PageHeader.svelte';
+	import EmptyState from '#lib/components/shared/EmptyState.svelte';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import CreateServiceDialog from '#lib/components/services/CreateServiceDialog.svelte';
+	import OperationProgress from '#lib/components/shared/OperationProgress.svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { plural } from '#lib/helpers/format.ts';
+	import { DatabaseIcon, PlusIcon, RefreshCwIcon, SearchIcon, ServerIcon } from '#lib/icons.ts';
+	import type { PageProps } from './$types';
+	import type { ServiceListItem, OperationJobSnapshot, HostServiceView } from '#lib/api/types.ts';
+
+	let { data: routeData }: PageProps = $props();
+	const data = $derived({
+		...withConnection(routeData),
+		services: routeData.listResource.promise.then(
+			(r) => okSettled(r.services),
+			(e) => failSettled<ServiceListItem[]>(e)
+		),
+		activeJobs: routeData.listResource.promise.then(
+			(r) => okSettled(r.jobs),
+			(e) => failSettled<OperationJobSnapshot[]>(e)
+		),
+		plugins: okSettled<string[]>([]),
+		hostServices: okSettled<HostServiceView[]>([])
+	});
 
 	/** All creatable datastore types — missing plugins are installed on create. */
 	const ALL_PLUGINS = ['postgres', 'redis', 'mysql', 'mariadb'] as const;
@@ -37,7 +54,9 @@
 		}
 	}
 
-	function matches(service: ServiceListItem): boolean {
+	function matches(
+		service: Pick<ServiceListItem, 'name' | 'plugin' | 'cluster' | 'version'>
+	): boolean {
 		if (!q) return true;
 		return (
 			service.name.includes(q) ||
@@ -58,6 +77,8 @@
 	}
 </script>
 
+<ResourceLifecycle resources={[routeData.listResource]} />
+
 <svelte:head><title>Services · Dokku Control Panel</title></svelte:head>
 
 <PageHeader
@@ -65,7 +86,13 @@
 	description="Dokku-managed datastores and host-installed services (PostgreSQL)"
 >
 	{#snippet actions()}
-		<Button variant="outline" size="lg" onclick={refresh} disabled={refreshing} aria-label="Refresh">
+		<Button
+			variant="outline"
+			size="lg"
+			onclick={refresh}
+			disabled={refreshing}
+			aria-label="Refresh"
+		>
 			<RefreshCwIcon class={refreshing ? 'animate-spin' : ''} />
 		</Button>
 		<Button size="lg" onclick={() => (createOpen = true)}>
@@ -78,14 +105,24 @@
 	<SearchIcon
 		class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
 	/>
-	<Input bind:value={query} type="search" placeholder="Search services…" aria-label="Search services" class="h-8 pl-8" />
+	<Input
+		bind:value={query}
+		type="search"
+		placeholder="Search services…"
+		aria-label="Search services"
+		class="h-8 pl-8"
+	/>
 </div>
 
 {#await data.activeJobs then activeJobs}
 	{@const serverJobs = activeJobs.ok ? activeJobs.data : []}
-	{@const jobIds = [...new Set([...sessionJobIds, ...serverJobs.map((j) => j.id)])].filter(
-		(id) => !dismissedJobIds.includes(id)
-	)}
+	{@const jobIds = [
+		...new Set([
+			...sessionJobIds,
+			...(data.jobId ? [data.jobId] : []),
+			...serverJobs.map((j) => j.id)
+		])
+	].filter((id) => !dismissedJobIds.includes(id))}
 	{#if jobIds.length > 0}
 		<div class="space-y-3">
 			{#each jobIds as jobId (jobId)}
@@ -101,11 +138,13 @@
 
 {#await Promise.all([data.plugins, data.services, data.hostServices])}
 	<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-		{#each { length: 3 } as _, i (i)}
+		{#each { length: 3 }}
 			<div class="space-y-4 rounded-xl border bg-card p-4">
 				<div class="flex gap-3">
 					<Skeleton class="size-10 rounded-lg" />
-					<div class="flex-1 space-y-2"><Skeleton class="h-4 w-28" /><Skeleton class="h-5 w-16" /></div>
+					<div class="flex-1 space-y-2">
+						<Skeleton class="h-4 w-28" /><Skeleton class="h-5 w-16" />
+					</div>
 				</div>
 				<Skeleton class="h-3 w-40" />
 			</div>
@@ -154,7 +193,11 @@
 			{:else}
 				{@const rows = services.data.filter(matches)}
 				{#if rows.length === 0}
-					<EmptyState icon={SearchIcon} title="No matching Dokku services" description="Try a different search term." />
+					<EmptyState
+						icon={SearchIcon}
+						title="No matching Dokku services"
+						description="Try a different search term."
+					/>
 				{:else}
 					<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
 						{#each rows as service (service.plugin + service.name)}
@@ -162,7 +205,9 @@
 								class="group relative flex flex-col gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/40"
 							>
 								<div class="flex items-start gap-3">
-									<div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-success/12 text-success">
+									<div
+										class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-success/12 text-success"
+									>
 										<DatabaseIcon class="size-[1.125rem]" />
 									</div>
 									<div class="min-w-0 flex-1">
@@ -224,7 +269,11 @@
 			{:else}
 				{@const rows = hostServices.data.filter(matches)}
 				{#if rows.length === 0}
-					<EmptyState icon={SearchIcon} title="No matching host services" description="Try a different search term." />
+					<EmptyState
+						icon={SearchIcon}
+						title="No matching host services"
+						description="Try a different search term."
+					/>
 				{:else}
 					<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
 						{#each rows as service (service.plugin + service.name)}
@@ -232,7 +281,9 @@
 								class="group relative flex flex-col gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-primary/40"
 							>
 								<div class="flex items-start gap-3">
-									<div class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-sky-500/12 text-sky-400">
+									<div
+										class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-sky-500/12 text-sky-400"
+									>
 										<ServerIcon class="size-[1.125rem]" />
 									</div>
 									<div class="min-w-0 flex-1">
@@ -253,7 +304,11 @@
 										<Badge variant="secondary">Host Installed</Badge>
 										{#if service.status}
 											<StatusBadge
-												status={service.status === 'running' ? 'running' : service.status === 'stopped' ? 'stopped' : 'unknown'}
+												status={service.status === 'running'
+													? 'running'
+													: service.status === 'stopped'
+														? 'stopped'
+														: 'unknown'}
 												label={service.status}
 											/>
 										{/if}

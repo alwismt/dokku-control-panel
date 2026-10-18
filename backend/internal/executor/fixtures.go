@@ -292,7 +292,7 @@ func (f *FixtureExecutor) Stream(op string, args map[string]any, h StreamHandler
 			}
 		}
 	}()
-	return closeHandle(func() { close(closed) })
+	return closeHandle(sync.OnceFunc(func() { close(closed) }))
 }
 
 type closeHandle func()

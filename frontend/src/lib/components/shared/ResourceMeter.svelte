@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { IconComponent } from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	import type { IconComponent } from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 
 	interface Props {
 		label: string;
@@ -29,7 +29,11 @@
 	const value = $derived(Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0)));
 	const level = $derived(value >= criticalAt ? 'critical' : value >= warnAt ? 'warn' : 'ok');
 	const BAR = { ok: 'bg-success', warn: 'bg-warning', critical: 'bg-destructive' } as const;
-	const TEXT = { ok: 'text-foreground', warn: 'text-warning', critical: 'text-destructive' } as const;
+	const TEXT = {
+		ok: 'text-foreground',
+		warn: 'text-warning',
+		critical: 'text-destructive'
+	} as const;
 </script>
 
 <div class={cn('space-y-2', className)}>

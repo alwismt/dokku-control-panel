@@ -12,7 +12,7 @@ const Mask = "********"
 var sensitiveKey = regexp.MustCompile(`(?i)pass(word|phrase)?|secret|token|api[-_]?key|private[-_]?key|credential|authorization|cookie|dsn|connection[-_]?string|session`)
 var urlCreds = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)([^\s/:@]+):([^\s/@]+)@`)
 var bearer = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
-var envSecret = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:PASS(?:WORD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)[A-Za-z0-9_]*)\s*[=:]\s*\S+`)
+var envSecret = regexp.MustCompile(`(?i)\b([A-Za-z0-9_]*(?:PASS(?:WORD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)[A-Za-z0-9_]*)\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)`)
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
 func IsSensitiveKey(key string) bool {
@@ -80,6 +80,12 @@ func sanitize(v any, depth int) any {
 			out[i] = sanitize(val, depth+1)
 		}
 		return out
+	case []string:
+		values := make([]any, len(x))
+		for i, value := range x {
+			values[i] = value
+		}
+		return sanitize(values, depth)
 	default:
 		return nil
 	}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cn } from '$lib/utils.js';
+	import { cn } from '#lib/utils.js';
 
 	type Tone = 'success' | 'danger' | 'warning' | 'neutral' | 'info' | 'primary';
 
@@ -46,11 +46,17 @@
 
 	const TONE_CLASS: Record<Tone, { badge: string; dot: string }> = {
 		success: { badge: 'bg-success/12 text-success border-success/25', dot: 'bg-success' },
-		danger: { badge: 'bg-destructive/12 text-destructive border-destructive/25', dot: 'bg-destructive' },
+		danger: {
+			badge: 'bg-destructive/12 text-destructive border-destructive/25',
+			dot: 'bg-destructive'
+		},
 		warning: { badge: 'bg-warning/12 text-warning border-warning/25', dot: 'bg-warning' },
 		info: { badge: 'bg-sky-500/12 text-sky-400 border-sky-500/25', dot: 'bg-sky-400' },
 		primary: { badge: 'bg-primary/15 text-primary border-primary/30', dot: 'bg-primary' },
-		neutral: { badge: 'bg-muted text-muted-foreground border-border', dot: 'bg-muted-foreground/70' }
+		neutral: {
+			badge: 'bg-muted text-muted-foreground border-border',
+			dot: 'bg-muted-foreground/70'
+		}
 	};
 	const tone = $derived(TONE_CLASS[entry.tone]);
 </script>
@@ -66,7 +72,11 @@
 	{#if !plain}
 		<span class="relative flex size-1.5">
 			{#if shouldPulse}
-				<span class={cn('absolute inline-flex size-full animate-ping rounded-full opacity-60', tone.dot)}
+				<span
+					class={cn(
+						'absolute inline-flex size-full animate-ping rounded-full opacity-60',
+						tone.dot
+					)}
 				></span>
 			{/if}
 			<span class={cn('relative inline-flex size-1.5 rounded-full', tone.dot)}></span>

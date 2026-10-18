@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -50,17 +51,29 @@ func (r *Runner) binPath(b Binary) string {
 	}
 }
 func (r *Runner) Run(spec RunSpec) ExecResult {
+	return r.RunContext(context.Background(), spec)
+}
+func (r *Runner) RunContext(parent context.Context, spec RunSpec) ExecResult {
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), spec.Timeout)
+	ctx, cancel := context.WithTimeout(parent, spec.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.binPath(spec.Binary), spec.Argv...)
 	cmd.Env = r.Env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
 	var out, errb limitBuffer
 	out.max = spec.MaxBuffer
 	errb.max = spec.MaxBuffer
+	out.onLimit = cancel
+	errb.onLimit = cancel
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	e := cmd.Run()
+	// Descendants must not survive their allowlisted parent, even after a normal exit.
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	dur := time.Since(started).Milliseconds()
 	timed := ctx.Err() == context.DeadlineExceeded
 	trunc := out.truncated || errb.truncated
@@ -84,26 +97,35 @@ func (r *Runner) Run(spec RunSpec) ExecResult {
 }
 
 type limitBuffer struct {
-	bytes.Buffer
+	buffer    bytes.Buffer
 	max       int
 	truncated bool
+	onLimit   func()
 }
+
+func (b *limitBuffer) String() string { return b.buffer.String() }
 
 func (b *limitBuffer) Write(p []byte) (int, error) {
 	if b.max <= 0 {
 		return len(p), nil
 	}
-	remain := b.max - b.Buffer.Len()
+	remain := b.max - b.buffer.Len()
 	if remain <= 0 {
 		b.truncated = true
+		if b.onLimit != nil {
+			b.onLimit()
+		}
 		return len(p), nil
 	}
 	if len(p) > remain {
 		b.truncated = true
-		b.Buffer.Write(p[:remain])
+		b.buffer.Write(p[:remain])
+		if b.onLimit != nil {
+			b.onLimit()
+		}
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 type processHandle struct {
@@ -113,6 +135,11 @@ type processHandle struct {
 }
 
 func (h *processHandle) Close() {
+	select {
+	case <-h.done:
+		return
+	default:
+	}
 	h.cancel()
 	if h.cmd != nil && h.cmd.Process != nil {
 		_ = syscall.Kill(-h.cmd.Process.Pid, syscall.SIGTERM)
@@ -135,16 +162,30 @@ func (r *Runner) Stream(spec StreamSpec, handlers StreamHandlers) StreamHandle {
 	done := make(chan struct{})
 	h := &processHandle{cancel: cancel, cmd: cmd, done: done}
 	if err := cmd.Start(); err != nil {
-		go func() { handlers.OnEnd(StreamEnd{Reason: "error", Error: err.Error()}); close(done) }()
+		go func() {
+			defer close(done)
+			defer cancel()
+			handlers.OnEnd(StreamEnd{Reason: "error", Error: err.Error()})
+		}()
 		return h
 	}
-	go scanPipe(stdout, "stdout", handlers)
-	go scanPipe(stderr, "stderr", handlers)
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go func() { defer readers.Done(); scanPipe(stdout, "stdout", handlers) }()
+	go func() { defer readers.Done(); scanPipe(stderr, "stderr", handlers) }()
+	stop := context.AfterFunc(ctx, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	go func() {
+		defer close(done)
+		defer cancel()
+		defer stop()
+		readers.Wait()
 		err := cmd.Wait()
-		close(done)
 		if ctx.Err() == context.DeadlineExceeded {
 			handlers.OnEnd(StreamEnd{Reason: "timeout"})
+			return
+		}
+		if ctx.Err() != nil {
+			handlers.OnEnd(StreamEnd{Reason: "closed"})
 			return
 		}
 		code := 0

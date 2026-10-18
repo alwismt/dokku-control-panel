@@ -1,21 +1,31 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { page, navigating } from '$app/state';
+	import { replaceState, goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import Sidebar from '$lib/components/layout/Sidebar.svelte';
-	import Topbar from '$lib/components/layout/Topbar.svelte';
-	import MobileNav from '$lib/components/layout/MobileNav.svelte';
-	import ConnectionBanner from '$lib/components/shared/ConnectionBanner.svelte';
-	import { preferences } from '$lib/stores/preferences.svelte.ts';
-	import { cn } from '$lib/utils.js';
+	import Sidebar from '#lib/components/layout/Sidebar.svelte';
+	import Topbar from '#lib/components/layout/Topbar.svelte';
+	import MobileNav from '#lib/components/layout/MobileNav.svelte';
+	import ConnectionBanner from '#lib/components/shared/ConnectionBanner.svelte';
+	import { preferences } from '#lib/stores/preferences.svelte.ts';
+	import { cn } from '#lib/utils.js';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+	import { withConnection } from '#lib/api/resource.svelte.ts';
 	import type { LayoutProps } from './$types';
 
-	let { data, children }: LayoutProps = $props();
+	let { data: routeData, children }: LayoutProps = $props();
 
+	const data = $derived(withConnection(routeData));
 	let mobileOpen = $state(false);
 
 	onMount(() => preferences.load());
+	onMount(() => {
+		const login = () => {
+			void goto('/login?redirectTo=' + encodeURIComponent(page.url.pathname + page.url.search));
+		};
+		window.addEventListener('panel:auth-required', login);
+		return () => window.removeEventListener('panel:auth-required', login);
+	});
 
 	function toggleSidebar() {
 		preferences.sidebarCollapsed = !preferences.sidebarCollapsed;
@@ -53,6 +63,12 @@
 	Skip to content
 </a>
 
+<ResourceLifecycle resources={[routeData.connection]} />
+{#if navigating.to}<div
+		role="progressbar"
+		aria-label="Opening page"
+		class="fixed inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-primary"
+	></div>{/if}
 <div class="min-h-dvh">
 	<!-- Desktop sidebar -->
 	<aside
@@ -88,7 +104,7 @@
 		<Topbar user={data.user} connected={data.server.connected} onmenu={() => (mobileOpen = true)} />
 
 		<main id="main" class="mx-auto w-full max-w-[90rem] flex-1 space-y-6 p-4 sm:p-6 lg:p-8">
-			{#if !data.server.connected}
+			{#if data.server.connected === false}
 				<ConnectionBanner kind="disconnected" message={data.server.error ?? undefined} />
 			{:else if data.server.fixtures}
 				<ConnectionBanner kind="fixtures" retry={false} />

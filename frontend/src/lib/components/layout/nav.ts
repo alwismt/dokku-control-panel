@@ -8,7 +8,7 @@ import {
 	SettingsIcon,
 	UsersIcon,
 	type IconComponent
-} from '$lib/icons.ts';
+} from '#lib/icons.ts';
 
 export interface NavItem {
 	label: string;

@@ -1,6 +1,7 @@
+import type { ActivityEntry } from '#lib/api/types.ts';
 import type { PageLoad } from './$types';
-import { apiGet } from '$lib/api/client.ts';
-import { failSettled, okSettled } from '$lib/api/settle.ts';
+import { apiGet } from '#lib/api/client.ts';
+import { failSettled, okSettled } from '#lib/api/settle.ts';
 
 const PAGE_SIZE = 30;
 const TYPES = new Set(['app', 'service', 'security', 'user']);
@@ -17,7 +18,7 @@ export const load: PageLoad = async ({ url }) => {
 	if (type) params.set('type', type);
 
 	try {
-		const res = await apiGet<{ activity?: unknown[]; page?: number }>(
+		const res = await apiGet<{ activity?: ActivityEntry[]; page?: number }>(
 			`/api/activity?${params.toString()}`
 		);
 		return {
@@ -28,7 +29,7 @@ export const load: PageLoad = async ({ url }) => {
 		};
 	} catch (err) {
 		return {
-			entries: failSettled(err),
+			entries: failSettled<ActivityEntry[]>(err),
 			page,
 			pageSize: PAGE_SIZE,
 			type

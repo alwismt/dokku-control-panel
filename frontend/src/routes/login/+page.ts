@@ -1,9 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageLoad } from './$types';
-import { apiGet } from '$lib/api/client.ts';
+import { apiGet } from '#lib/api/client.ts';
 
 function safeRedirectPath(value: string | null): string {
-	if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/';
+	if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\'))
+		return '/';
 	return value;
 }
 

@@ -2,7 +2,7 @@ import type { Component } from 'svelte';
 
 /**
  * Central icon barrel (per-icon imports keep dev startup fast and bundles small).
- * Add new icons here and import them from `$lib/icons.ts`.
+ * Add new icons here and import them from `#lib/icons.ts`.
  */
 export type IconComponent = Component<{ class?: string }>;
 
@@ -17,7 +17,6 @@ export { default as ChevronLeftIcon } from '@lucide/svelte/icons/chevron-left';
 export { default as ChevronRightIcon } from '@lucide/svelte/icons/chevron-right';
 export { default as CircleAlertIcon } from '@lucide/svelte/icons/circle-alert';
 export { default as CircleCheckIcon } from '@lucide/svelte/icons/circle-check';
-export { default as CircleXIcon } from '@lucide/svelte/icons/circle-x';
 export { default as ClockIcon } from '@lucide/svelte/icons/clock';
 export { default as CopyIcon } from '@lucide/svelte/icons/copy';
 export { default as CpuIcon } from '@lucide/svelte/icons/cpu';
@@ -28,7 +27,6 @@ export { default as EraserIcon } from '@lucide/svelte/icons/eraser';
 export { default as ExternalLinkIcon } from '@lucide/svelte/icons/external-link';
 export { default as EyeIcon } from '@lucide/svelte/icons/eye';
 export { default as EyeOffIcon } from '@lucide/svelte/icons/eye-off';
-export { default as FileTextIcon } from '@lucide/svelte/icons/file-text';
 export { default as FlaskConicalIcon } from '@lucide/svelte/icons/flask-conical';
 export { default as FolderOpenIcon } from '@lucide/svelte/icons/folder-open';
 export { default as GaugeIcon } from '@lucide/svelte/icons/gauge';
@@ -36,7 +34,6 @@ export { default as GitBranchIcon } from '@lucide/svelte/icons/git-branch';
 export { default as GlobeIcon } from '@lucide/svelte/icons/globe';
 export { default as HammerIcon } from '@lucide/svelte/icons/hammer';
 export { default as HardDriveIcon } from '@lucide/svelte/icons/hard-drive';
-export { default as HistoryIcon } from '@lucide/svelte/icons/history';
 export { default as InfoIcon } from '@lucide/svelte/icons/info';
 export { default as KeyRoundIcon } from '@lucide/svelte/icons/key-round';
 export { default as LayersIcon } from '@lucide/svelte/icons/layers';
@@ -56,17 +53,14 @@ export { default as PanelLeftCloseIcon } from '@lucide/svelte/icons/panel-left-c
 export { default as PanelLeftOpenIcon } from '@lucide/svelte/icons/panel-left-open';
 export { default as PauseIcon } from '@lucide/svelte/icons/pause';
 export { default as PlayIcon } from '@lucide/svelte/icons/play';
-export { default as PlugZapIcon } from '@lucide/svelte/icons/plug-zap';
 export { default as PlusIcon } from '@lucide/svelte/icons/plus';
 export { default as RefreshCwIcon } from '@lucide/svelte/icons/refresh-cw';
 export { default as RocketIcon } from '@lucide/svelte/icons/rocket';
 export { default as RotateCwIcon } from '@lucide/svelte/icons/rotate-cw';
-export { default as SaveIcon } from '@lucide/svelte/icons/save';
 export { default as SearchIcon } from '@lucide/svelte/icons/search';
 export { default as ServerIcon } from '@lucide/svelte/icons/server';
 export { default as SettingsIcon } from '@lucide/svelte/icons/settings';
 export { default as ShieldCheckIcon } from '@lucide/svelte/icons/shield-check';
-export { default as SlidersHorizontalIcon } from '@lucide/svelte/icons/sliders-horizontal';
 export { default as SquareIcon } from '@lucide/svelte/icons/square';
 export { default as SunIcon } from '@lucide/svelte/icons/sun';
 export { default as TerminalIcon } from '@lucide/svelte/icons/terminal';
@@ -78,4 +72,3 @@ export { default as UsersIcon } from '@lucide/svelte/icons/users';
 export { default as VariableIcon } from '@lucide/svelte/icons/variable';
 export { default as WrenchIcon } from '@lucide/svelte/icons/wrench';
 export { default as XIcon } from '@lucide/svelte/icons/x';
-export { default as ZapIcon } from '@lucide/svelte/icons/zap';

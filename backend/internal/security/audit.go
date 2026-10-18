@@ -42,7 +42,7 @@ func AuditSecurity(ctx context.Context, db *sql.DB, in AuditInput) {
 		userID = in.Actor.ID
 		userEmail = in.Actor.Email
 	}
-	_, _ = db.ExecContext(ctx, `INSERT INTO activity_logs (id, action, resource_type, user_id, user_email, result, message, metadata) VALUES (?, ?, 'security', ?, ?, ?, ?, ?)`, id, in.Event, userID, userEmail, in.Result, in.Message, metaValue(meta))
+	_, _ = db.ExecContext(ctx, `INSERT INTO activity_logs (id, action, resource_type, user_id, user_email, result, message, metadata) VALUES (?, ?, 'security', ?, ?, ?, ?, ?)`, id, in.Event, userID, userEmail, in.Result, RedactSecretsInText(in.Message), metaValue(meta))
 }
 func metaValue(s *string) any {
 	if s == nil {

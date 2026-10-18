@@ -1,17 +1,20 @@
 <script lang="ts">
+	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+
 	import { onMount } from 'svelte';
-	import { invalidate } from '$app/navigation';
-	import AddServerDialog from '$lib/components/servers/AddServerDialog.svelte';
-	import PageHeader from '$lib/components/shared/PageHeader.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import ResourceMeter from '$lib/components/shared/ResourceMeter.svelte';
-	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import { submitAction } from '$lib/helpers/actions.ts';
-	import { formatBytes, formatUptime, timeAgo } from '$lib/helpers/format.ts';
+	import { refreshResources } from '#lib/api/resource.svelte.ts';
+	import AddServerDialog from '#lib/components/servers/AddServerDialog.svelte';
+	import PageHeader from '#lib/components/shared/PageHeader.svelte';
+	import EmptyState from '#lib/components/shared/EmptyState.svelte';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import ResourceMeter from '#lib/components/shared/ResourceMeter.svelte';
+	import ConfirmDialog from '#lib/components/shared/ConfirmDialog.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import { submitAction } from '#lib/helpers/actions.ts';
+	import { formatBytes, formatUptime, timeAgo } from '#lib/helpers/format.ts';
 	import {
 		ClockIcon,
 		CpuIcon,
@@ -23,11 +26,15 @@
 		RefreshCwIcon,
 		ServerIcon,
 		Trash2Icon
-	} from '$lib/icons.ts';
-	import { LOCAL_SERVER_ID } from '$lib/servers/constants.ts';
+	} from '#lib/icons.ts';
+	import { LOCAL_SERVER_ID } from '#lib/servers/constants.ts';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data: routeData }: PageProps = $props();
+	const data = $derived({
+		...withConnection(routeData),
+		metrics: routeData.metricsResource.promise
+	});
 
 	let refreshing = $state(false);
 	let auto = $state(true);
@@ -37,9 +44,10 @@
 	let deleteName = $state('');
 
 	async function refresh() {
+		if (refreshing) return;
 		refreshing = true;
 		try {
-			await Promise.all([invalidate('app:servers'), invalidate('app:server')]);
+			await refreshResources();
 		} finally {
 			refreshing = false;
 		}
@@ -57,7 +65,7 @@
 
 	onMount(() => {
 		const timer = setInterval(() => {
-			if (auto && document.visibilityState === 'visible') void invalidate('app:servers');
+			if (auto && document.visibilityState === 'visible') void refresh();
 		}, 10_000);
 		return () => clearInterval(timer);
 	});
@@ -73,6 +81,8 @@
 		data.managedServers.find((s) => s.id === data.activeServerId) ?? null
 	);
 </script>
+
+<ResourceLifecycle resources={[routeData.metricsResource]} />
 
 <svelte:head><title>Servers · Dokku Control Panel</title></svelte:head>
 
@@ -105,9 +115,13 @@
 <!-- Server list -->
 <div class="grid gap-3">
 	<!-- Local -->
-	<Card.Root class="gap-0 py-0 {data.activeServerId === LOCAL_SERVER_ID ? 'ring-1 ring-primary/40' : ''}">
+	<Card.Root
+		class="gap-0 py-0 {data.activeServerId === LOCAL_SERVER_ID ? 'ring-1 ring-primary/40' : ''}"
+	>
 		<Card.Header class="flex flex-row items-center gap-4 py-5">
-			<div class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning">
+			<div
+				class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-warning/15 text-warning"
+			>
 				<ServerIcon class="size-6" />
 			</div>
 			<div class="min-w-0 flex-1">
@@ -115,11 +129,14 @@
 					<Card.Title class="text-base font-semibold">Local server</Card.Title>
 					{#if data.activeServerId === LOCAL_SERVER_ID}
 						<StatusBadge
-							status={data.server.connected
-								? data.server.fixtures
-									? 'fixtures'
-									: 'connected'
-								: 'disconnected'}
+							label={data.server.connected === null ? 'Checking…' : undefined}
+							status={data.server.connected === null
+								? 'pending'
+								: data.server.connected
+									? data.server.fixtures
+										? 'fixtures'
+										: 'connected'
+									: 'disconnected'}
 						/>
 					{/if}
 				</div>
@@ -167,7 +184,12 @@
 						<Card.Title class="text-base font-semibold">{remote.name}</Card.Title>
 						{#if active}
 							<StatusBadge
-								status={data.server.connected ? 'connected' : 'disconnected'}
+								status={data.server.connected === null
+									? 'pending'
+									: data.server.connected
+										? 'connected'
+										: 'disconnected'}
+								label={data.server.connected === null ? 'Checking…' : undefined}
 							/>
 						{/if}
 						<span
@@ -176,7 +198,7 @@
 							{remote.authType === 'privateKey' ? 'SSH key' : 'SSH password'}
 						</span>
 					</div>
-					<Card.Description class="mt-1 truncate text-xs font-mono">
+					<Card.Description class="mt-1 truncate font-mono text-xs">
 						{remote.username}@{remote.host}:{remote.port}
 					</Card.Description>
 				</div>
@@ -239,7 +261,13 @@
 						</div>
 					</dl>
 				{:else}
-					<EmptyState bare tone="danger" icon={CpuIcon} title="Metrics unavailable" description={res.error} />
+					<EmptyState
+						bare
+						tone="danger"
+						icon={CpuIcon}
+						title="Metrics unavailable"
+						description={res.error}
+					/>
 				{/if}
 			{/await}
 		</Card.Content>
@@ -261,20 +289,32 @@
 						label="Memory used"
 						percent={res.data.memory.usedPercent}
 						icon={MemoryStickIcon}
-						detail="{formatBytes(res.data.memory.usedBytes)} of {formatBytes(res.data.memory.totalBytes)}"
+						detail="{formatBytes(res.data.memory.usedBytes)} of {formatBytes(
+							res.data.memory.totalBytes
+						)}"
 					/>
 					<dl class="grid grid-cols-2 gap-3 text-xs">
 						<div>
 							<dt class="text-muted-foreground">Total</dt>
-							<dd class="mt-0.5 font-medium tabular-nums">{formatBytes(res.data.memory.totalBytes)}</dd>
+							<dd class="mt-0.5 font-medium tabular-nums">
+								{formatBytes(res.data.memory.totalBytes)}
+							</dd>
 						</div>
 						<div>
 							<dt class="text-muted-foreground">Available</dt>
-							<dd class="mt-0.5 font-medium tabular-nums">{formatBytes(res.data.memory.availableBytes)}</dd>
+							<dd class="mt-0.5 font-medium tabular-nums">
+								{formatBytes(res.data.memory.availableBytes)}
+							</dd>
 						</div>
 					</dl>
 				{:else}
-					<EmptyState bare tone="danger" icon={MemoryStickIcon} title="Metrics unavailable" description={res.error} />
+					<EmptyState
+						bare
+						tone="danger"
+						icon={MemoryStickIcon}
+						title="Metrics unavailable"
+						description={res.error}
+					/>
 				{/if}
 			{/await}
 		</Card.Content>
@@ -298,14 +338,24 @@
 								label={disk.mount}
 								percent={disk.usedPercent}
 								icon={HardDriveIcon}
-								detail="{formatBytes(disk.usedBytes)} of {formatBytes(disk.totalBytes)} · {disk.filesystem}"
+								detail="{formatBytes(disk.usedBytes)} of {formatBytes(
+									disk.totalBytes
+								)} · {disk.filesystem}"
 							/>
 						</div>
 					{:else}
-						<p class="text-xs text-muted-foreground">No disk information is available on this platform.</p>
+						<p class="text-xs text-muted-foreground">
+							No disk information is available on this platform.
+						</p>
 					{/each}
 				{:else}
-					<EmptyState bare tone="danger" icon={HardDriveIcon} title="Metrics unavailable" description={res.error} />
+					<EmptyState
+						bare
+						tone="danger"
+						icon={HardDriveIcon}
+						title="Metrics unavailable"
+						description={res.error}
+					/>
 				{/if}
 			{/await}
 		</Card.Content>
@@ -361,7 +411,11 @@
 			Capabilities such as TLS and datastores depend on these plugins on the active server.
 		</Card.Description>
 	</Card.Header>
-	{#if (data.server.plugins ?? []).length === 0}
+	{#if data.server.connected === null}
+		<div aria-label="Loading plugins" class="space-y-3 p-4">
+			<Skeleton class="h-4 w-1/2" /><Skeleton class="h-4 w-2/3" />
+		</div>
+	{:else if (data.server.plugins ?? []).length === 0}
 		<EmptyState
 			bare
 			icon={PackageIcon}

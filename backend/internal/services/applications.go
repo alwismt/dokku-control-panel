@@ -14,7 +14,7 @@ import (
 )
 
 type Applications struct {
-	DB  *sql.DB
+	DB   *sql.DB
 	Exec *executor.Executor
 }
 
@@ -40,14 +40,32 @@ type AppMetadata struct {
 }
 
 type Application struct {
-	Name       string       `json:"name"`
-	Status     string       `json:"status"`
-	Deployed   bool         `json:"deployed"`
-	Running    bool         `json:"running"`
-	Domains    []string     `json:"domains"`
-	Processes  []ProcessInfo `json:"processes"`
-	SSLEnabled *bool        `json:"sslEnabled"`
-	Metadata   *AppMetadata `json:"metadata"`
+	Name          string         `json:"name"`
+	Status        string         `json:"status"`
+	Deployed      bool           `json:"deployed"`
+	Running       bool           `json:"running"`
+	Domains       []string       `json:"domains"`
+	Processes     []ProcessInfo  `json:"processes"`
+	SSLEnabled    *bool          `json:"sslEnabled"`
+	Metadata      *AppMetadata   `json:"metadata"`
+	Report        *ProcessReport `json:"report"`
+	DomainsReport *DomainsReport `json:"domainsReport"`
+	SSL           *SSLInfo       `json:"ssl"`
+}
+
+type DomainsReport struct {
+	AppEnabled    bool     `json:"appEnabled"`
+	GlobalEnabled bool     `json:"globalEnabled"`
+	GlobalDomains []string `json:"globalDomains"`
+}
+type SSLInfo struct {
+	Enabled   bool     `json:"enabled"`
+	Hostnames []string `json:"hostnames"`
+	ExpiresAt *string  `json:"expiresAt"`
+	StartsAt  *string  `json:"startsAt"`
+	Issuer    *string  `json:"issuer"`
+	Subject   *string  `json:"subject"`
+	Verified  *string  `json:"verified"`
 }
 
 func (a *Applications) meta(actor *Actor) dokku.RequestMeta {
@@ -82,9 +100,15 @@ func (a *Applications) List(ctx context.Context, actor *Actor) ([]Application, e
 		}
 	}
 	domains := map[string][]string{}
+	domainReports := map[string]*DomainsReport{}
 	if out, err := dokku.RunOp(ctx, AdaptExec(a.Exec), "domains.report", map[string]any{}, meta); err == nil {
 		for name, block := range dokku.ParseReport(out) {
 			domains[name] = dokku.ParseWords(block["domains app vhosts"])
+			globalDomains := dokku.ParseWords(block["domains global vhosts"])
+			if globalDomains == nil {
+				globalDomains = []string{}
+			}
+			domainReports[name] = &DomainsReport{AppEnabled: dokku.ParseBool(block["domains app enabled"]), GlobalEnabled: dokku.ParseBool(block["domains global enabled"]), GlobalDomains: globalDomains}
 		}
 	}
 	ssl := map[string]bool{}
@@ -98,6 +122,9 @@ func (a *Applications) List(ctx context.Context, actor *Actor) ([]Application, e
 	apps := make([]Application, 0, len(names))
 	for _, name := range names {
 		r := reports[name]
+		if r.Processes == nil {
+			r.Processes = []ProcessInfo{}
+		}
 		status := "unknown"
 		if !r.Deployed && reports[name].Processes == nil {
 			// zero value means missing report
@@ -122,9 +149,18 @@ func (a *Applications) List(ctx context.Context, actor *Actor) ([]Application, e
 		if dom == nil {
 			dom = []string{}
 		}
+		var report *ProcessReport
+		if _, ok := reports[name]; ok {
+			copy := r
+			report = &copy
+		}
+		var sslInfo *SSLInfo
+		if sslPtr != nil {
+			sslInfo = &SSLInfo{Enabled: *sslPtr, Hostnames: dom}
+		}
 		apps = append(apps, Application{
 			Name: name, Status: status, Deployed: r.Deployed, Running: r.Running,
-			Domains: dom, Processes: r.Processes, SSLEnabled: sslPtr, Metadata: metaMap[name],
+			Domains: dom, Processes: r.Processes, SSLEnabled: sslPtr, Metadata: metaMap[name], Report: report, DomainsReport: domainReports[name], SSL: sslInfo,
 		})
 	}
 	return apps, nil
@@ -132,10 +168,10 @@ func (a *Applications) List(ctx context.Context, actor *Actor) ([]Application, e
 
 func processReportFromBlock(block map[string]string) ProcessReport {
 	r := ProcessReport{
-		Deployed: dokku.ParseBool(block["deployed"]),
-		Running:  dokku.ParseBool(block["running"]),
+		Deployed:      dokku.ParseBool(block["deployed"]),
+		Running:       dokku.ParseBool(block["running"]),
 		RestoreOnBoot: dokku.ParseBool(block["restore"]),
-		Processes: []ProcessInfo{},
+		Processes:     []ProcessInfo{},
 	}
 	if v := block["ps restart policy"]; v != "" {
 		r.RestartPolicy = &v

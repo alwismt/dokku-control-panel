@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import AuthShell from '$lib/components/shared/AuthShell.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { CircleAlertIcon, EyeIcon, EyeOffIcon } from '$lib/icons.ts';
-	import { apiPost, ApiError } from '$lib/api/client.ts';
+	import AuthShell from '#lib/components/shared/AuthShell.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { CircleAlertIcon, EyeIcon, EyeOffIcon } from '#lib/icons.ts';
+	import { apiPost, ApiError } from '#lib/api/client.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -31,8 +31,7 @@
 				await apiPost('/api/auth/login', { email: email.trim(), password });
 				await goto(data.redirectTo || '/', { invalidateAll: true });
 			} catch (err) {
-				message =
-					err instanceof ApiError ? err.message : 'Invalid email or password.';
+				message = err instanceof ApiError ? err.message : 'Invalid email or password.';
 				submitting = false;
 			}
 		}}

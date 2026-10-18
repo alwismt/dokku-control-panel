@@ -1,12 +1,12 @@
 <script lang="ts">
-		import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { Textarea } from '$lib/components/ui/textarea/index.js';
-	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
-	import { toastEnhance } from '$lib/helpers/actions.ts';
-	import { parseEnvText } from '$lib/helpers/validation.ts';
-	import { TriangleAlertIcon } from '$lib/icons.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { toastEnhance } from '#lib/helpers/actions.ts';
+	import { parseEnvText } from '#lib/helpers/validation.ts';
+	import { TriangleAlertIcon } from '#lib/icons.ts';
 
 	interface Props {
 		open: boolean;
@@ -47,8 +47,9 @@
 			<Dialog.Header>
 				<Dialog.Title class="text-base font-semibold">Bulk add variables</Dialog.Title>
 				<Dialog.Description class="text-xs/relaxed text-muted-foreground">
-					Paste <code class="font-mono">KEY=value</code> lines, e.g. the contents of a <code class="font-mono">.env</code> file.
-					Comments (<code class="font-mono">#</code>) and blank lines are ignored.
+					Paste <code class="font-mono">KEY=value</code> lines, e.g. the contents of a
+					<code class="font-mono">.env</code>
+					file. Comments (<code class="font-mono">#</code>) and blank lines are ignored.
 				</Dialog.Description>
 			</Dialog.Header>
 
@@ -61,7 +62,7 @@
 					rows={9}
 					autocomplete="off"
 					spellcheck={false}
-					placeholder={'NODE_ENV=production\nPORT=5000\nAPI_TOKEN=…'}
+					placeholder="NODE_ENV=production&#10;PORT=5000&#10;API_TOKEN=…"
 					class="font-mono"
 				/>
 				<div class="min-h-4 text-[0.6875rem]">
@@ -85,7 +86,8 @@
 				<TriangleAlertIcon class="mt-0.5 size-3.5 shrink-0 text-warning" />
 				<div class="space-y-2 text-xs/relaxed">
 					<p class="text-muted-foreground">
-						This <strong class="text-foreground">restarts the app</strong> once so every new value takes effect.
+						This <strong class="text-foreground">restarts the app</strong> once so every new value takes
+						effect.
 					</p>
 					<div class="flex items-center gap-2">
 						<Checkbox id="bulk-restart" name="restart" value="on" bind:checked={restart} />

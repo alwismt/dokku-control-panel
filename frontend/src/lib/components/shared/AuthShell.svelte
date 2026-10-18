@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import Logo from './Logo.svelte';
-	import ThemeToggle from '$lib/components/layout/ThemeToggle.svelte';
+	import ThemeToggle from '#lib/components/layout/ThemeToggle.svelte';
 
 	interface Props {
 		title: string;
@@ -13,7 +13,9 @@
 	let { title, description, children, footer }: Props = $props();
 </script>
 
-<div class="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-4 py-10">
+<div
+	class="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-4 py-10"
+>
 	<!-- ambient glow -->
 	<div aria-hidden="true" class="pointer-events-none absolute inset-0">
 		<div

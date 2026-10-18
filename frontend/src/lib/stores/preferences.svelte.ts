@@ -42,8 +42,10 @@ class Preferences {
 			const raw = localStorage.getItem(KEY);
 			if (!raw) return;
 			const parsed = JSON.parse(raw) as Partial<Stored>;
-			if (typeof parsed.sidebarCollapsed === 'boolean') this.sidebarCollapsed = parsed.sidebarCollapsed;
-			if (parsed.appsView === 'cards' || parsed.appsView === 'table') this.appsView = parsed.appsView;
+			if (typeof parsed.sidebarCollapsed === 'boolean')
+				this.sidebarCollapsed = parsed.sidebarCollapsed;
+			if (parsed.appsView === 'cards' || parsed.appsView === 'table')
+				this.appsView = parsed.appsView;
 			if (typeof parsed.logLines === 'number' && parsed.logLines >= 10 && parsed.logLines <= 1000)
 				this.logLines = Math.round(parsed.logLines);
 			if (typeof parsed.logAutoscroll === 'boolean') this.logAutoscroll = parsed.logAutoscroll;

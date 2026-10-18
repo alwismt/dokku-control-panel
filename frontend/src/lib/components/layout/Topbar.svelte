@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import * as Breadcrumb from '$lib/components/ui/breadcrumb/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { ActivityIcon, MenuIcon, SearchIcon } from '$lib/icons.ts';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
+	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { ActivityIcon, MenuIcon, SearchIcon } from '#lib/icons.ts';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
 	import UserMenu from './UserMenu.svelte';
 	import { SEGMENT_LABELS } from './nav.ts';
 
 	interface Props {
 		user: { name: string; email: string };
-		connected: boolean;
+		connected: boolean | null;
 		onmenu: () => void;
 	}
 
@@ -56,7 +56,13 @@
 <header
 	class="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60 sm:px-6"
 >
-	<Button variant="ghost" size="icon" class="lg:hidden" aria-label="Open navigation" onclick={onmenu}>
+	<Button
+		variant="ghost"
+		size="icon"
+		class="lg:hidden"
+		aria-label="Open navigation"
+		onclick={onmenu}
+	>
 		<MenuIcon />
 	</Button>
 
@@ -97,7 +103,10 @@
 		</form>
 
 		<div class="hidden sm:block">
-			<StatusBadge status={connected ? 'connected' : 'disconnected'} />
+			<StatusBadge
+				status={connected === null ? 'pending' : connected ? 'connected' : 'disconnected'}
+				label={connected === null ? 'Checking…' : undefined}
+			/>
 		</div>
 
 		<Button variant="ghost" size="icon" href="/activity" aria-label="Activity">

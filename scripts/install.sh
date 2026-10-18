@@ -19,12 +19,15 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 echo "==> Creating users/groups"
 getent group "${SOCKET_GROUP}" >/dev/null || groupadd --system "${SOCKET_GROUP}"
-id -u "${WEB_USER}" >/dev/null 2>&1 || useradd --system --home "${DATA_DIR}" --shell /usr/sbin/nologin --gid "${SOCKET_GROUP}" "${WEB_USER}"
-id -u "${EXEC_USER}" >/dev/null 2>&1 || useradd --system --home /nonexistent --shell /usr/sbin/nologin "${EXEC_USER}"
+getent group "${WEB_USER}" >/dev/null || groupadd --system "${WEB_USER}"
+id -u "${WEB_USER}" >/dev/null 2>&1 || useradd --system --home "${DATA_DIR}" --shell /usr/sbin/nologin --gid "${WEB_USER}" "${WEB_USER}"
+id -u "${EXEC_USER}" >/dev/null 2>&1 || useradd --system --home /nonexistent --shell /usr/sbin/nologin --gid "${SOCKET_GROUP}" "${EXEC_USER}"
 usermod -aG "${SOCKET_GROUP}" "${WEB_USER}" || true
 
 echo "==> Installing binary to ${PREFIX}"
 install -d -m 0755 "${PREFIX}" "${DATA_DIR}" "${RUN_DIR}"
+chown "${EXEC_USER}:${SOCKET_GROUP}" "${RUN_DIR}"
+chmod 0750 "${RUN_DIR}"
 ARCH="$(uname -m)"
 case "${ARCH}" in
   x86_64|amd64) BIN_SRC="${REPO_ROOT}/dokku-panel-linux-amd64" ;;
@@ -39,8 +42,8 @@ if [[ ! -f "${BIN_SRC}" ]]; then
   exit 1
 fi
 install -m 0755 "${BIN_SRC}" "${PREFIX}/dokku-panel"
-chown -R "${WEB_USER}:${SOCKET_GROUP}" "${DATA_DIR}"
-chmod 0750 "${DATA_DIR}"
+chown -R "${WEB_USER}:${WEB_USER}" "${DATA_DIR}"
+chmod 0700 "${DATA_DIR}"
 
 ENV_FILE="${PREFIX}/dokku-panel.env"
 if [[ ! -f "${ENV_FILE}" ]]; then
@@ -56,9 +59,24 @@ HOST=127.0.0.1
 PORT=3000
 USE_FIXTURES=false
 EOF
-  chmod 0640 "${ENV_FILE}"
-  chown root:"${SOCKET_GROUP}" "${ENV_FILE}"
+  chmod 0600 "${ENV_FILE}"
+  chown root:root "${ENV_FILE}"
   echo "Wrote ${ENV_FILE} — edit ORIGIN before enabling the service."
+fi
+
+# systemd reads this file as root. The executor must not be able to read web secrets.
+chmod 0600 "${ENV_FILE}"
+chown root:root "${ENV_FILE}"
+EXEC_ENV_FILE="${PREFIX}/executor.env"
+if [[ ! -f "${EXEC_ENV_FILE}" ]]; then
+  cat > "${EXEC_ENV_FILE}" <<EOF
+EXECUTOR_SOCKET=${RUN_DIR}/executor.sock
+EXECUTOR_SOCKET_MODE=660
+EXECUTOR_AUDIT_LOG=/var/log/dokku-panel/executor-audit.log
+DOKKU_BIN=/usr/bin/dokku
+EOF
+  chmod 0644 "${EXEC_ENV_FILE}"
+  chown root:root "${EXEC_ENV_FILE}"
 fi
 
 echo "==> Installing systemd units"
@@ -72,5 +90,4 @@ echo "2. Optionally install Nginx snippet from deploy/nginx-dokku-panel.conf"
 echo "3. systemctl enable --now dokku-panel-executor dokku-panel"
 echo "4. Read setup token: cat ${DATA_DIR}/setup.token"
 echo
-echo "Note: the executor still uses the Node-based privileged helper in ./executor"
-echo "until a Go executor is deployed. Keep Node available for that process only."
+echo "Both services use the Go binary. Node is needed only when building the frontend."

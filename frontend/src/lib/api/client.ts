@@ -17,8 +17,7 @@ export class ApiError extends Error {
 }
 
 export type Settled<T> =
-	| { ok: true; data: T }
-	| { ok: false; error: string; code: string; disconnected: boolean };
+	{ ok: true; data: T } | { ok: false; error: string; code: string; disconnected: boolean };
 
 async function parseBody(res: Response): Promise<unknown> {
 	const text = await res.text();
@@ -32,7 +31,8 @@ async function parseBody(res: Response): Promise<unknown> {
 
 export async function api<T = unknown>(
 	path: string,
-	init: RequestInit = {}
+	init: RequestInit = {},
+	fetcher: typeof fetch = fetch
 ): Promise<T> {
 	const headers = new Headers(init.headers);
 	if (init.body && !(init.body instanceof FormData) && !headers.has('content-type')) {
@@ -40,7 +40,7 @@ export async function api<T = unknown>(
 	}
 	headers.set('accept', 'application/json');
 
-	const res = await fetch(path, {
+	const res = await fetcher(path, {
 		credentials: 'same-origin',
 		...init,
 		headers
@@ -57,10 +57,17 @@ export async function api<T = unknown>(
 			(typeof obj.error === 'string' && obj.error) ||
 			'ERROR';
 		// Expected when Dokku/executor is offline locally — do not spam client-error reports.
+		if (
+			res.status === 401 &&
+			typeof window !== 'undefined' &&
+			!path.startsWith('/api/auth/') &&
+			path !== '/api/layout'
+		)
+			window.dispatchEvent(new Event('panel:auth-required'));
 		const expectedOffline =
 			res.status === 503 || code === 'EXECUTOR_UNAVAILABLE' || code === 'DOKKU_UNAVAILABLE';
 		if (res.status >= 500 && !expectedOffline) {
-			void import('$lib/client-errors.ts').then(({ reportClientError }) => {
+			void import('#lib/client-errors.ts').then(({ reportClientError }) => {
 				reportClientError({
 					message: `API ${res.status}: ${message}`,
 					path: path.split('?')[0],
@@ -73,8 +80,12 @@ export async function api<T = unknown>(
 	return body as T;
 }
 
-export function apiGet<T>(path: string): Promise<T> {
-	return api<T>(path);
+export function apiGet<T>(
+	path: string,
+	fetcher: typeof fetch = fetch,
+	signal?: AbortSignal
+): Promise<T> {
+	return api<T>(path, { signal }, fetcher);
 }
 
 export function apiPost<T>(path: string, body?: unknown): Promise<T> {
@@ -82,35 +93,4 @@ export function apiPost<T>(path: string, body?: unknown): Promise<T> {
 		method: 'POST',
 		body: body === undefined ? undefined : JSON.stringify(body)
 	});
-}
-
-export function apiPut<T>(path: string, body?: unknown): Promise<T> {
-	return api<T>(path, {
-		method: 'PUT',
-		body: body === undefined ? undefined : JSON.stringify(body)
-	});
-}
-
-export function apiDelete<T>(path: string, body?: unknown): Promise<T> {
-	return api<T>(path, {
-		method: 'DELETE',
-		body: body === undefined ? undefined : JSON.stringify(body)
-	});
-}
-
-/** Mutating action helper used by UI components (replaces SvelteKit form actions). */
-export async function apiAction(
-	path: string,
-	body: Record<string, unknown> = {},
-	method: 'POST' | 'PUT' | 'DELETE' = 'POST'
-): Promise<{ success: boolean; message: string; [k: string]: unknown }> {
-	const res = await api<Record<string, unknown>>(path, {
-		method,
-		body: JSON.stringify(body)
-	});
-	return {
-		success: res.success !== false,
-		message: typeof res.message === 'string' ? res.message : 'Done',
-		...res
-	};
 }

@@ -1,23 +1,12 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button/index.js';
+	import { goto } from '$app/navigation';
+	import { refreshResources } from '#lib/api/resource.svelte.ts';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { toast } from 'svelte-sonner';
 
-	export interface OperationJobSnapshot {
-		id: string;
-		kind: string;
-		plugin: string | null;
-		resourceName: string;
-		status: 'queued' | 'running' | 'success' | 'error';
-		phase: string;
-		logs: string;
-		error: string | null;
-		redirectTo: string;
-		createdAt: string;
-		updatedAt?: string;
-		successMessage?: string;
-		live?: boolean;
-	}
+	import { untrack } from 'svelte';
+	import { watchOperation } from '#lib/api/operations.ts';
+	import type { OperationJobSnapshot } from '#lib/api/types.ts';
 
 	interface Props {
 		jobId: string;
@@ -30,10 +19,9 @@
 
 	let { jobId, initial = null, skipRedirect = false, onDismiss, onSuccess }: Props = $props();
 
-	let job = $state<OperationJobSnapshot | null>(initial);
+	let job = $state<OperationJobSnapshot | null>(null);
 	let errorMessage = $state<string | null>(null);
 	let logEl = $state<HTMLPreElement | null>(null);
-	let finished = $state(false);
 
 	const title = $derived.by(() => {
 		if (!job) return 'Working…';
@@ -106,58 +94,33 @@
 	});
 
 	$effect(() => {
-		if (!jobId) return;
-		let cancelled = false;
-		let timer: ReturnType<typeof setInterval> | undefined;
-
-		async function poll() {
-			try {
-				const res = await fetch(`/api/operations/jobs/${encodeURIComponent(jobId)}`, {
-					headers: { accept: 'application/json' }
-				});
-				if (!res.ok) {
-					if (res.status === 404) {
-						errorMessage = 'Job not found';
-						clearInterval(timer);
-						return;
-					}
-					throw new Error(`HTTP ${res.status}`);
-				}
-				const next = (await res.json()) as OperationJobSnapshot;
-				if (cancelled) return;
+		const id = jobId;
+		if (!id) return;
+		job = untrack(() => initial);
+		errorMessage = null;
+		return watchOperation(id, {
+			onSnapshot(next) {
 				job = next;
 				errorMessage = null;
-
 				queueMicrotask(() => {
 					if (logEl) logEl.scrollTop = logEl.scrollHeight;
 				});
-
-				if (next.status === 'success' && !finished) {
-					finished = true;
-					clearInterval(timer);
-					toast.success(next.successMessage ?? 'Done');
+			},
+			async onComplete(next) {
+				if (next.status === 'success') {
+					toast.success(next.successMessage || 'Done');
 					onSuccess?.(next);
-					if (skipRedirect) {
-						await invalidateAll();
-					} else if (next.redirectTo) {
+					if (!skipRedirect && next.redirectTo) {
 						await goto(next.redirectTo, { invalidateAll: true });
+						return;
 					}
-					return;
 				}
-				if (next.status === 'error') {
-					clearInterval(timer);
-				}
-			} catch {
-				if (!cancelled) errorMessage = 'Could not refresh progress';
+				await refreshResources(undefined, true);
+			},
+			onError(message) {
+				errorMessage = message;
 			}
-		}
-
-		void poll();
-		timer = setInterval(() => void poll(), 1000);
-		return () => {
-			cancelled = true;
-			clearInterval(timer);
-		};
+		});
 	});
 </script>
 
@@ -175,7 +138,7 @@
 				{/if}
 			</p>
 		</div>
-		{#if job?.status === 'error' || job?.status === 'success'}
+		{#if job?.status === 'error' || job?.status === 'success' || errorMessage === 'Job not found'}
 			<Button type="button" variant="ghost" size="sm" onclick={() => onDismiss?.()}>Dismiss</Button>
 		{/if}
 	</div>
@@ -188,6 +151,6 @@
 
 	<pre
 		bind:this={logEl}
-		class="max-h-64 overflow-auto rounded-lg border bg-background/80 p-3 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap text-muted-foreground"
-	>{job?.logs || 'Waiting for output…'}</pre>
+		class="max-h-64 overflow-auto rounded-lg border bg-background/80 p-3 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap text-muted-foreground">{job?.logs ||
+			'Waiting for output…'}</pre>
 </section>

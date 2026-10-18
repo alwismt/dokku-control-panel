@@ -24,12 +24,12 @@ The browser-facing process stays unprivileged; Dokku calls go through a separate
 | Backend    | Go (`net/http`), SQLite (`modernc.org/sqlite`), embedded SPA           |
 | Frontend   | SvelteKit 3 + Svelte 5 (SPA / `adapter-static`), Tailwind, shadcn-svelte |
 | Auth       | Go sessions (Better Auth–compatible password hashes / SQLite tables)   |
-| Executor   | Node.js allowlisted helper over Unix socket (`executor/`)              |
-| Tests      | `go test`, Vitest, executor `node:test`                                |
+| Executor   | Go allowlisted helper over Unix socket (`dokku-panel executor`)              |
+| Tests      | `go test` (including executor), Vitest, Playwright                                |
 
 ## Development
 
-Requirements: **Go ≥ 1.22**, **Node.js ≥ 24**, **pnpm**.
+Requirements: **Go ≥ 1.24**, **Node.js ≥ 24**, **pnpm**.
 
 ```sh
 cp .env.example .env
@@ -44,7 +44,8 @@ make dev
 - Vite HMR: http://localhost:5173 (proxies `/api` → Go `:8080`)
 - Go API: http://127.0.0.1:8080
 
-`USE_FIXTURES=true` serves in-memory fake Dokku data (dev only; ignored in production).
+`USE_FIXTURES=true` serves in-memory fake Dokku data when `NODE_ENV` is not `production`.
+Production units explicitly set `USE_FIXTURES=false`.
 
 ### First login
 
@@ -68,15 +69,15 @@ make build
 ./dokku-panel serve
 ```
 
-No Node.js is required at runtime for the web process. The optional privileged executor still
-uses the Node helper in `executor/` (see deploy units).
+Both runtime services use the same Go binary: `dokku-panel serve` and `dokku-panel executor`.
+Node.js and pnpm are required only for frontend development and builds. The executor reads
+exported executor settings; it does not load the web app’s `.env` or require its secrets.
 
 ## Layout
 
 ```
 frontend/     SvelteKit SPA (adapter-static)
-backend/      Go server, APIs, Dokku client, auth, services
-executor/     Privileged allowlist runner (Unix socket)
+backend/      Go server, APIs, auth, services, privileged socket executor
 deploy/       systemd + Nginx samples
 scripts/      install.sh
 Makefile

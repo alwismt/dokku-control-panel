@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
 	"net/http"
 	"time"
 
@@ -139,4 +141,22 @@ func ActiveServerFromRequest(r *http.Request) string {
 		return serverctx.LocalServerID
 	}
 	return c.Value
+}
+
+// SSHTarget resolves only saved server records; credentials never enter API responses.
+func (s *Servers) SSHTarget(ctx context.Context, id string) (executor.SSHTarget, error) {
+	host, port, user, authType, secret, bin, err := s.Credentials(ctx, id)
+	if err != nil {
+		return executor.SSHTarget{}, fmt.Errorf("Could not load SSH credentials for selected server")
+	}
+	target := executor.SSHTarget{Host: host, Port: port, Username: user, DokkuBin: bin}
+	switch authType {
+	case "privateKey":
+		target.PrivateKey = secret
+	case "password":
+		target.Password = secret
+	default:
+		return executor.SSHTarget{}, fmt.Errorf("Unsupported SSH authentication type")
+	}
+	return target, nil
 }

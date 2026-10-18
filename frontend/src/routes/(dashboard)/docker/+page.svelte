@@ -1,16 +1,17 @@
 <script lang="ts">
-	import { toastEnhance } from '$lib/helpers/actions.ts';
-	import ContainerLogsDialog from '$lib/components/applications/ContainerLogsDialog.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import PageHeader from '$lib/components/shared/PageHeader.svelte';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import { Badge } from '$lib/components/ui/badge/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import * as Card from '$lib/components/ui/card/index.js';
-	import type { DockerContainerSummary } from '$lib/infrastructure/types.ts';
-	import { plural } from '$lib/helpers/format.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+	import { toastEnhance } from '#lib/helpers/actions.ts';
+	import ContainerLogsDialog from '#lib/components/applications/ContainerLogsDialog.svelte';
+	import EmptyState from '#lib/components/shared/EmptyState.svelte';
+	import PageHeader from '#lib/components/shared/PageHeader.svelte';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import type { DockerContainerSummary } from '#lib/infrastructure/types.ts';
+	import { plural } from '#lib/helpers/format.ts';
 	import {
 		BoxesIcon,
 		PackageIcon,
@@ -18,10 +19,11 @@
 		SearchIcon,
 		TerminalIcon,
 		TriangleAlertIcon
-	} from '$lib/icons.ts';
+	} from '#lib/icons.ts';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data: routeData }: PageProps = $props();
+	const data = $derived({ ...routeData, docker: routeData.dockerResource.promise });
 
 	let query = $state('');
 	let refreshing = $state(false);
@@ -55,6 +57,8 @@
 			.join(', ');
 	}
 </script>
+
+<ResourceLifecycle resources={[routeData.dockerResource]} />
 
 <svelte:head><title>Docker · Dokku Control Panel</title></svelte:head>
 
@@ -178,13 +182,16 @@
 										<span class="truncate font-mono">{group.project}</span>
 									</Card.Title>
 									<Card.Description class="text-xs">
-										Docker Compose · {group.containers.filter((c) => c.state === 'running').length}/{group.containers.length} running
+										Docker Compose · {group.containers.filter((c) => c.state === 'running')
+											.length}/{group.containers.length} running
 									</Card.Description>
 								</div>
 							</Card.Header>
 							<ul class="divide-y">
 								{#each group.containers as c (c.id)}
-									<li class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+									<li
+										class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+									>
 										<div class="min-w-0 space-y-1">
 											<div class="flex flex-wrap items-center gap-2">
 												<p class="truncate text-[0.8125rem] font-medium">{c.name}</p>
@@ -246,7 +253,9 @@
 							</Card.Header>
 							<ul class="divide-y">
 								{#each filteredUngrouped as c (c.id)}
-									<li class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+									<li
+										class="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+									>
 										<div class="min-w-0 space-y-1">
 											<div class="flex flex-wrap items-center gap-2">
 												<p class="truncate text-[0.8125rem] font-medium">{c.name}</p>

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { submitAction } from '$lib/helpers/actions.ts';
-	import { APP_NAME_MAX, validateAppName } from '$lib/helpers/validation.ts';
-	import { PlusIcon } from '$lib/icons.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { submitAction } from '#lib/helpers/actions.ts';
+	import { APP_NAME_MAX, validateAppName } from '#lib/helpers/validation.ts';
+	import { PlusIcon } from '#lib/icons.ts';
 
 	interface Props {
 		open: boolean;
@@ -102,7 +102,9 @@
 				/>
 				<p
 					id="create-app-name-help"
-					class={error ? 'text-[0.6875rem] text-destructive' : 'text-[0.6875rem] text-muted-foreground'}
+					class={error
+						? 'text-[0.6875rem] text-destructive'
+						: 'text-[0.6875rem] text-muted-foreground'}
 				>
 					{error ?? 'Lowercase letters, numbers and hyphens. This becomes the default hostname.'}
 				</p>

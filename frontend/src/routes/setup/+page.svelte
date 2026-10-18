@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import AuthShell from '$lib/components/shared/AuthShell.svelte';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { CircleAlertIcon, KeyRoundIcon } from '$lib/icons.ts';
-	import { apiPost, ApiError } from '$lib/api/client.ts';
+	import AuthShell from '#lib/components/shared/AuthShell.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { CircleAlertIcon, KeyRoundIcon } from '#lib/icons.ts';
+	import { apiPost, ApiError } from '#lib/api/client.ts';
 
 	let submitting = $state(false);
 	let name = $state('');

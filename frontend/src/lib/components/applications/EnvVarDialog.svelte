@@ -1,13 +1,13 @@
 <script lang="ts">
-		import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { Textarea } from '$lib/components/ui/textarea/index.js';
-	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
-	import { toastEnhance } from '$lib/helpers/actions.ts';
-	import { validateEnvKey } from '$lib/helpers/validation.ts';
-	import { TriangleAlertIcon } from '$lib/icons.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { toastEnhance } from '#lib/helpers/actions.ts';
+	import { validateEnvKey } from '#lib/helpers/validation.ts';
+	import { TriangleAlertIcon } from '#lib/icons.ts';
 
 	interface Props {
 		open: boolean;
@@ -85,7 +85,9 @@
 					{#if touched && keyError}
 						<p class="text-[0.6875rem] text-destructive">{keyError}</p>
 					{:else if overwriting}
-						<p class="text-[0.6875rem] text-warning">This variable exists and will be overwritten.</p>
+						<p class="text-[0.6875rem] text-warning">
+							This variable exists and will be overwritten.
+						</p>
 					{/if}
 				{/if}
 			</div>
@@ -108,8 +110,8 @@
 				<TriangleAlertIcon class="mt-0.5 size-3.5 shrink-0 text-warning" />
 				<div class="space-y-2 text-xs/relaxed">
 					<p class="text-muted-foreground">
-						Applying a change normally <strong class="text-foreground">restarts the app</strong> so that it picks up the
-						new value.
+						Applying a change normally <strong class="text-foreground">restarts the app</strong> so that
+						it picks up the new value.
 					</p>
 					<div class="flex items-center gap-2">
 						<Checkbox id="env-restart" name="restart" value="on" bind:checked={restart} />

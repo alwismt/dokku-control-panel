@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { LayersIcon } from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	import { LayersIcon } from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 
 	interface Props {
 		/** Show only the mark. */

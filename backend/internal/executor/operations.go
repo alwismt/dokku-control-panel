@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -115,6 +116,9 @@ func linesArg(a map[string]any, base map[string]any) (map[string]any, error) {
 	if v, ok := a["lines"]; ok {
 		switch x := v.(type) {
 		case float64:
+			if math.Trunc(x) != x || math.IsNaN(x) || math.IsInf(x, 0) || x < 1 || x > 1000 {
+				return nil, fmt.Errorf("lines must be an integer from 1 to 1000")
+			}
 			n = int(x)
 		case int:
 			n = x
@@ -264,6 +268,9 @@ func scaleArg(a map[string]any) (map[string]any, error) {
 			var n int
 			switch x := v.(type) {
 			case float64:
+				if math.Trunc(x) != x || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 || x > 100 {
+					return nil, fmt.Errorf("scale must be an integer from 0 to 100")
+				}
 				n = int(x)
 			case int:
 				n = x
@@ -344,7 +351,26 @@ func add(name string, mode Mode, mut bool, timeout time.Duration, max int, bin B
 			return nil, err
 		}
 		return build(v), nil
-	}, Describe: func(a map[string]any) map[string]any { return a }}
+	}, Describe: describeOperation}
+}
+
+// Only validated identifiers and key names belong in the executor audit trail.
+func describeOperation(a map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, key := range []string{"app", "plugin", "name", "process", "container", "key", "keys", "domains", "lines", "restart", "scale"} {
+		if v, ok := a[key]; ok {
+			out[key] = v
+		}
+	}
+	if vars, ok := a["vars"].(map[string]string); ok {
+		keys := make([]string, 0, len(vars))
+		for key := range vars {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		out["keys"] = keys
+	}
+	return out
 }
 func init() {
 	s := time.Second
@@ -386,7 +412,14 @@ func init() {
 	})
 	for _, op := range []string{"ps.stop", "ps.start", "ps.rebuild"} {
 		cmd := strings.Replace(op, ".", ":", 1)
-		add(op, ModeUnary, true, 10*m, 2*MiB, "", appArg, func(c string) func(map[string]any) []string {
+		timeout, buffer := 10*m, 2*MiB
+		if op == "ps.stop" {
+			timeout, buffer = 5*m, MiB
+		}
+		if op == "ps.rebuild" {
+			timeout, buffer = 15*m, 4*MiB
+		}
+		add(op, ModeUnary, true, timeout, buffer, "", appArg, func(c string) func(map[string]any) []string {
 			return func(a map[string]any) []string { return []string{c, ss(a["app"])} }
 		}(cmd))
 	}
@@ -501,10 +534,12 @@ func init() {
 	})
 	for _, op := range []string{"docker.logs.tail", "docker.logs.follow"} {
 		mode := ModeUnary
+		timeout, buffer := 30*s, 8*MiB
 		if strings.HasSuffix(op, "follow") {
 			mode = ModeStream
+			timeout, buffer = 15*m, 0
 		}
-		add(op, mode, false, 15*m, 8*MiB, BinaryDocker, func(a map[string]any) (map[string]any, error) {
+		add(op, mode, false, timeout, buffer, BinaryDocker, func(a map[string]any) (map[string]any, error) {
 			c, ok := a["container"].(string)
 			if !ok {
 				return nil, fmt.Errorf("container required")
@@ -535,7 +570,17 @@ func BuildOperation(op string, raw map[string]any) (BuiltOperation, error) {
 	if err != nil {
 		return BuiltOperation{}, err
 	}
-	argv, err := spec.Build(raw)
+	for key, value := range raw {
+		if _, ok := args[key]; !ok {
+			return BuiltOperation{}, fmt.Errorf("unexpected or invalid argument")
+		}
+		if key == "restart" {
+			if _, ok := value.(bool); !ok {
+				return BuiltOperation{}, fmt.Errorf("restart must be a boolean")
+			}
+		}
+	}
+	argv, err := spec.Build(args)
 	if err != nil {
 		return BuiltOperation{}, err
 	}

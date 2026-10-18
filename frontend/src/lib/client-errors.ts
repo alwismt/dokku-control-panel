@@ -17,7 +17,10 @@ export function reportClientError(input: {
 }): void {
 	if (typeof fetch !== 'function') return;
 	const message = (input.message || 'unknown error').slice(0, 500);
-	const path = (input.path || (typeof location !== 'undefined' ? location.pathname : '')).slice(0, 200);
+	const path = (input.path || (typeof location !== 'undefined' ? location.pathname : '')).slice(
+		0,
+		200
+	);
 	const key = fingerprint(message, path);
 	if (recent.has(key)) return;
 	recent.add(key);

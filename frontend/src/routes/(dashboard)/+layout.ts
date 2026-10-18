@@ -1,24 +1,28 @@
 import { redirect } from '@sveltejs/kit';
 import type { LayoutLoad } from './$types';
-import { apiGet, ApiError } from '$lib/api/client.ts';
+import { apiGet, ApiError } from '#lib/api/client.ts';
+import { RemoteResource } from '#lib/api/resource.svelte.ts';
+import type { LayoutResponse, ServerStatus } from '#lib/api/types.ts';
 
 export const load: LayoutLoad = async ({ url, fetch, depends }) => {
 	depends('app:server');
 	try {
-		const setup = await apiGet<{ required: boolean }>('/api/setup/status');
+		const setup = await apiGet<{ required: boolean }>('/api/setup/status', fetch);
 		if (setup.required) redirect(303, '/setup');
 	} catch {
 		/* ignore — backend may be starting */
 	}
 
 	try {
-		const data = await apiGet<{
-			user: { id: string; name: string; email: string; role: string };
-			server: Record<string, unknown>;
-			activeServer: Record<string, unknown>;
-			servers: Record<string, unknown>[];
-		}>('/api/layout');
-		return data;
+		const data = await apiGet<LayoutResponse>('/api/layout', fetch);
+		return {
+			...data,
+			connection: new RemoteResource(
+				data.activeServer.id + ':status',
+				(signal) => apiGet<ServerStatus>('/api/server/status', fetch, signal),
+				['app:server']
+			)
+		};
 	} catch (err) {
 		if (err instanceof ApiError && (err.status === 401 || err.code === 'unauthenticated')) {
 			const target =
@@ -31,6 +35,3 @@ export const load: LayoutLoad = async ({ url, fetch, depends }) => {
 		throw err;
 	}
 };
-
-// silence unused fetch — api client uses global fetch; keep for future cookie forwarding
-void fetch;

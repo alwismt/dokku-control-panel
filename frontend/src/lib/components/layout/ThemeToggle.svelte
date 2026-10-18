@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { mode, setMode, userPrefersMode } from 'mode-watcher';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { MonitorIcon, MoonIcon, SunIcon } from '$lib/icons.ts';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { MonitorIcon, MoonIcon, SunIcon } from '#lib/icons.ts';
 </script>
 
 <DropdownMenu.Root>

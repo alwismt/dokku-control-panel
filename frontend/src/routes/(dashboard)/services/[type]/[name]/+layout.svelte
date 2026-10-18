@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
+
 	import { page } from '$app/state';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
-	import EmptyState from '$lib/components/shared/EmptyState.svelte';
-	import { Badge } from '$lib/components/ui/badge/index.js';
+	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import {
 		ActivityIcon,
 		DatabaseIcon,
@@ -11,11 +13,21 @@
 		TerminalIcon,
 		BoxesIcon,
 		type IconComponent
-	} from '$lib/icons.ts';
-	import { cn } from '$lib/utils.js';
+	} from '#lib/icons.ts';
+	import { cn } from '#lib/utils.js';
 	import type { LayoutProps } from './$types';
 
-	let { data, children }: LayoutProps = $props();
+	let { data: routeData, children }: LayoutProps = $props();
+	const resource = $derived(routeData.serviceResource);
+	const data = $derived({
+		...withConnection(routeData),
+		...resource.value,
+		service: resource.value?.service ?? null,
+		host: resource.value?.host ?? null,
+		isHost: resource.value?.isHost ?? false,
+		loadError: resource.error,
+		pluginMissing: false
+	});
 
 	interface Tab {
 		label: string;
@@ -34,7 +46,6 @@
 	const service = $derived(data.service);
 	const host = $derived(data.host);
 	const isHost = $derived(data.isHost);
-	const ready = $derived(isHost ? Boolean(host) : Boolean(service));
 	const status = $derived(isHost ? host?.status : service?.status);
 	const version = $derived(isHost ? host?.version : service?.version);
 	const title = $derived(isHost ? `PostgreSQL ${host?.version ?? data.name}` : data.name);
@@ -45,6 +56,8 @@
 		return tab.segment ? path === href || path.startsWith(`${href}/`) : path === href;
 	}
 </script>
+
+<ResourceLifecycle resources={[resource]} />
 
 <svelte:head><title>{title} · Services · Dokku Control Panel</title></svelte:head>
 
@@ -73,7 +86,11 @@
 					{/if}
 					{#if status}
 						<StatusBadge
-							status={status === 'running' ? 'running' : status === 'stopped' ? 'stopped' : 'unknown'}
+							status={status === 'running'
+								? 'running'
+								: status === 'stopped'
+									? 'stopped'
+									: 'unknown'}
 							label={status}
 						/>
 					{/if}
@@ -117,18 +134,5 @@
 		</nav>
 	</div>
 
-	{#if !ready}
-		<EmptyState
-			tone={data.pluginMissing ? 'warning' : 'danger'}
-			icon={isHost ? ServerIcon : DatabaseIcon}
-			title={data.pluginMissing
-				? `The ${data.plugin} plugin isn't installed`
-				: isHost
-					? "Couldn't load host PostgreSQL"
-					: "Couldn't load this service"}
-			description={data.loadError ?? 'An unexpected error occurred.'}
-		/>
-	{:else}
-		{@render children()}
-	{/if}
+	{@render children()}
 </div>

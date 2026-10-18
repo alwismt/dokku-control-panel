@@ -1,4 +1,4 @@
-import { ApiError, type Settled } from '$lib/api/client.ts';
+import { ApiError, type Settled } from '#lib/api/client.ts';
 
 export function okSettled<T>(data: T): Settled<T> {
 	return { ok: true, data };

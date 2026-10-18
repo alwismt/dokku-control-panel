@@ -44,6 +44,7 @@ func New(db *sql.DB, cfg config.Config) *Server {
 		Servers: &services.Servers{DB: db, Secret: cfg.BetterAuthSecret, Secure: cfg.SecureCookies()},
 		Jobs:    services.NewOperationJobs(db, exec),
 	}
+	exec.ResolveTarget = s.Servers.SSHTarget
 	return s
 }
 
@@ -61,6 +62,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/change-password", s.withAdmin(s.changePassword))
 
 	mux.HandleFunc("GET /api/layout", s.withAdmin(s.layout))
+	mux.HandleFunc("GET /api/server/status", s.withAdmin(s.serverStatus))
+	mux.HandleFunc("GET /api/system/metrics", s.withAdmin(s.systemMetrics))
 	mux.HandleFunc("GET /api/dashboard", s.withAdmin(s.dashboard))
 	mux.HandleFunc("GET /api/activity", s.withAdmin(s.activity))
 	mux.HandleFunc("GET /api/system/status", s.withAdmin(s.systemStatus))
@@ -341,7 +344,6 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, sess *au
 }
 
 func (s *Server) layout(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	actor := s.actor(sess)
 	activeID := serverctx.ServerID(r.Context())
 	managed, _ := s.Servers.List(r.Context())
 	servers := []map[string]any{{"id": serverctx.LocalServerID, "name": "Local server", "host": nil, "kind": "local"}}
@@ -353,8 +355,13 @@ func (s *Server) layout(w http.ResponseWriter, r *http.Request, sess *auth.Sessi
 			active = map[string]any{"id": m.ID, "name": m.Name, "host": host, "kind": "ssh"}
 		}
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": publicUser(sess.User), "activeServer": active, "servers": servers})
+}
+func (s *Server) serverStatus(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	actor := s.actor(sess)
+	activeID := serverctx.ServerID(r.Context())
 	server := map[string]any{
-		"connected": false, "fixtures": s.Config.UseFixtures, "dokkuVersion": nil,
+		"connected": false, "fixtures": s.Executor.Mode(activeID) == "fixtures", "dokkuVersion": nil,
 		"capabilities": map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false},
 		"plugins":      []any{}, "error": nil,
 	}
@@ -376,13 +383,16 @@ func (s *Server) layout(w http.ResponseWriter, r *http.Request, sess *auth.Sessi
 				}
 			}
 		}
-		server = map[string]any{"connected": true, "fixtures": s.Config.UseFixtures, "dokkuVersion": ver, "capabilities": caps, "plugins": plugins, "error": nil}
+		server = map[string]any{"connected": true, "fixtures": s.Executor.Mode(activeID) == "fixtures", "dokkuVersion": ver, "capabilities": caps, "plugins": plugins, "error": nil}
 	} else {
 		server["error"] = security.SafeErrorMessage(err, "Could not query the Dokku server")
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user": publicUser(sess.User), "server": server, "activeServer": active, "servers": servers,
-	})
+	writeJSON(w, http.StatusOK, server)
+}
+func (s *Server) systemMetrics(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
+	writeJSON(w, http.StatusOK, services.Settle(func() (services.SystemMetrics, error) {
+		return services.GetActiveSystemMetrics(r.Context(), s.Executor)
+	}))
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
@@ -391,9 +401,11 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess *auth.Se
 		"activity": services.Settle(func() ([]services.ActivityEntry, error) {
 			return services.ListActivity(r.Context(), s.DB, services.ListActivityOptions{Limit: 10})
 		}),
-		"apps": services.Settle(func() ([]services.Application, error) { return s.Apps.List(r.Context(), actor) }),
+		"apps":     services.Settle(func() ([]services.Application, error) { return s.Apps.List(r.Context(), actor) }),
 		"services": services.Settle(func() ([]services.ServiceInfo, error) { return s.Stores.List(r.Context(), actor) }),
-		"metrics":  services.Settle(func() (services.SystemMetrics, error) { return services.GetSystemMetrics(), nil }),
+		"metrics": services.Settle(func() (services.SystemMetrics, error) {
+			return services.GetActiveSystemMetrics(r.Context(), s.Executor)
+		}),
 	})
 }
 
@@ -427,22 +439,17 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 }
 
 func (s *Server) systemStatus(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	metrics := services.GetSystemMetrics()
+	metrics := services.Settle(func() (services.SystemMetrics, error) {
+		return services.GetActiveSystemMetrics(r.Context(), s.Executor)
+	})
 	meta := dokku.RequestMeta{Actor: sess.User.Email, ServerID: serverctx.ServerID(r.Context())}
 	dokkuStatus := map[string]any{"available": false, "error": "unreachable"}
 	if out, err := dokku.RunOp(r.Context(), services.AdaptExec(s.Executor), "version", map[string]any{}, meta); err == nil {
-		dokkuStatus = map[string]any{"available": true, "dokkuVersion": dokku.ParseVersion(out), "fixtures": s.Config.UseFixtures}
+		dokkuStatus = map[string]any{"available": true, "dokkuVersion": dokku.ParseVersion(out), "fixtures": s.Executor.Mode(meta.ServerID) == "fixtures"}
 	} else {
 		dokkuStatus["error"] = security.SafeErrorMessage(err, "unreachable")
 	}
-	mode := "local"
-	if s.Config.UseFixtures {
-		mode = "fixtures"
-	} else if s.Config.ExecutorSocket != "" {
-		mode = "socket"
-	} else if serverctx.ServerID(r.Context()) != serverctx.LocalServerID {
-		mode = "ssh"
-	}
+	mode := s.Executor.Mode(serverctx.ServerID(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{"system": metrics, "dokku": dokkuStatus, "executor": map[string]any{"mode": mode}})
 }
 
@@ -452,12 +459,18 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request, sess *auth.Ses
 		writeErr(w, r, err)
 		return
 	}
-	jobs, _ := s.Jobs.ListActive(r.Context(), serverctx.ServerID(r.Context()))
+	jobs, err := s.Jobs.ListActive(r.Context(), serverctx.ServerID(r.Context()))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": apps, "jobs": jobs})
 }
 
 func (s *Server) createApp(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	var body struct{ Name string `json:"name"` }
+	var body struct {
+		Name string `json:"name"`
+	}
 	if !decode(w, r, &body) {
 		return
 	}
@@ -484,7 +497,9 @@ func (s *Server) getApp(w http.ResponseWriter, r *http.Request, sess *auth.Sessi
 
 func (s *Server) destroyApp(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	name := r.PathValue("name")
-	var body struct{ Confirm string `json:"confirm"` }
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.Confirm != name {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "Type the app name to confirm"})
@@ -552,7 +567,7 @@ func (s *Server) appOverview(w http.ResponseWriter, r *http.Request, sess *auth.
 			return linked, nil
 		}),
 		"infrastructure": services.Settle(func() (map[string]any, error) {
-			return map[string]any{"containers": []any{}, "ports": []any{}, "nginx": nil}, nil
+			return nil, &dokku.Error{Code: "UNSUPPORTED", Message: "Infrastructure relationship discovery is not available"}
 		}),
 	})
 }
@@ -648,7 +663,9 @@ func (s *Server) appEnvUnset(w http.ResponseWriter, r *http.Request, sess *auth.
 }
 
 func (s *Server) appEnvReveal(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	var body struct{ Name string `json:"name"` }
+	var body struct {
+		Name string `json:"name"`
+	}
 	if !decode(w, r, &body) {
 		return
 	}
@@ -827,7 +844,11 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request, sess *auth
 		writeErr(w, r, err)
 		return
 	}
-	jobs, _ := s.Jobs.ListActive(r.Context(), serverctx.ServerID(r.Context()))
+	jobs, err := s.Jobs.ListActive(r.Context(), serverctx.ServerID(r.Context()))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"services": list, "jobs": jobs})
 }
 
@@ -857,6 +878,16 @@ func (s *Server) getService(w http.ResponseWriter, r *http.Request, sess *auth.S
 
 func (s *Server) destroyService(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
 	plugin, name := r.PathValue("type"), r.PathValue("name")
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Confirm != name {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "Type the service name to confirm"})
+		return
+	}
 	jobID, err := s.Jobs.Start(r.Context(), "service.destroy", plugin, name, "/services", s.actor(sess))
 	if err != nil {
 		writeErr(w, r, err)
@@ -866,7 +897,9 @@ func (s *Server) destroyService(w http.ResponseWriter, r *http.Request, sess *au
 }
 
 func (s *Server) serviceLink(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	var body struct{ App string `json:"app"` }
+	var body struct {
+		App string `json:"app"`
+	}
 	if !decode(w, r, &body) {
 		return
 	}
@@ -878,7 +911,9 @@ func (s *Server) serviceLink(w http.ResponseWriter, r *http.Request, sess *auth.
 }
 
 func (s *Server) serviceUnlink(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	var body struct{ App string `json:"app"` }
+	var body struct {
+		App string `json:"app"`
+	}
 	if !decode(w, r, &body) {
 		return
 	}
@@ -940,21 +975,13 @@ func (s *Server) listServers(w http.ResponseWriter, r *http.Request, sess *auth.
 	if list == nil {
 		list = []services.ManagedServer{}
 	}
-	mode := "local"
-	if s.Config.UseFixtures {
-		mode = "fixtures"
-	} else if s.Config.ExecutorSocket != "" {
-		mode = "socket"
-	} else if serverctx.ServerID(r.Context()) != serverctx.LocalServerID {
-		mode = "ssh"
-	}
+	mode := s.Executor.Mode(serverctx.ServerID(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"servers":         list,
-		"managedServers":  list,
-		"activeServerId":  serverctx.ServerID(r.Context()),
-		"metrics":         services.GetSystemMetrics(),
-		"executorMode":    mode,
-		"isRemote":        serverctx.ServerID(r.Context()) != serverctx.LocalServerID,
+		"servers":        list,
+		"managedServers": list,
+		"activeServerId": serverctx.ServerID(r.Context()),
+		"executorMode":   mode,
+		"isRemote":       serverctx.ServerID(r.Context()) != serverctx.LocalServerID,
 	})
 }
 
@@ -990,11 +1017,14 @@ func (s *Server) deleteServer(w http.ResponseWriter, r *http.Request, sess *auth
 		writeErr(w, r, err)
 		return
 	}
+	s.Executor.SSH.Forget(r.PathValue("id"))
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Server removed"})
 }
 
 func (s *Server) selectServer(w http.ResponseWriter, r *http.Request, sess *auth.Session) {
-	var body struct{ ServerID string `json:"serverId"` }
+	var body struct {
+		ServerID string `json:"serverId"`
+	}
 	if !decode(w, r, &body) {
 		return
 	}
@@ -1042,7 +1072,7 @@ func (s *Server) docker(w http.ResponseWriter, r *http.Request, sess *auth.Sessi
 		"ungrouped":       containers,
 		"warnings":        warnings,
 		// Legacy key kept for older clients / loaders.
-		"infrastructure": map[string]any{"containers": containers, "networks": []any{}, "volumes": []any{}},
+		"infrastructure":  map[string]any{"containers": containers, "networks": []any{}, "volumes": []any{}},
 		"dockerAvailable": dockerAvailable,
 	})
 }
@@ -1079,6 +1109,10 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request, sess *auth.Sessi
 			return
 		}
 		writeErr(w, r, err)
+		return
+	}
+	if job.ServerID != serverctx.ServerID(r.Context()) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 		return
 	}
 	writeJSON(w, http.StatusOK, job)
@@ -1165,14 +1199,16 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		method, path, ip = r.Method, r.URL.Path, auth.ClientIP(r)
 	}
 	if he, ok := err.(*security.HTTPError); ok {
-		log.Printf("api error method=%s path=%s status=%d ip=%s err=%s", method, path, he.Status, ip, he.Message)
-		writeJSON(w, he.Status, map[string]any{"success": false, "message": he.Message, "error": he.Message})
+		msg := security.SafeErrorMessage(he, "Request failed")
+		log.Printf("api error method=%s path=%s status=%d ip=%s err=%s", method, path, he.Status, ip, msg)
+		writeJSON(w, he.Status, map[string]any{"success": false, "message": msg, "error": msg})
 		return
 	}
 	if de, ok := err.(*dokku.Error); ok {
 		status := dokku.HTTPStatus(err)
-		log.Printf("api error method=%s path=%s status=%d ip=%s code=%s err=%s", method, path, status, ip, de.Code, de.Message)
-		writeJSON(w, status, map[string]any{"success": false, "message": de.Message, "error": de.Message, "code": de.Code})
+		msg := security.SafeErrorMessage(de, "Operation failed")
+		log.Printf("api error method=%s path=%s status=%d ip=%s code=%s err=%s", method, path, status, ip, de.Code, msg)
+		writeJSON(w, status, map[string]any{"success": false, "message": msg, "error": msg, "code": de.Code})
 		return
 	}
 	msg := security.SafeErrorMessage(err, "Something went wrong")
@@ -1190,4 +1226,3 @@ func truncateRunes(s string, max int) string {
 	runes := []rune(s)
 	return string(runes[:max]) + "…"
 }
-

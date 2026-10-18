@@ -1,12 +1,12 @@
 <script lang="ts">
-		import * as Dialog from '$lib/components/ui/dialog/index.js';
-	import { Button } from '$lib/components/ui/button/index.js';
-	import { Input } from '$lib/components/ui/input/index.js';
-	import { Label } from '$lib/components/ui/label/index.js';
-	import { Textarea } from '$lib/components/ui/textarea/index.js';
-	import * as Select from '$lib/components/ui/select/index.js';
-	import { toastEnhance } from '$lib/helpers/actions.ts';
-	import { CircleCheckIcon, FolderOpenIcon, KeyRoundIcon, PlusIcon, XIcon } from '$lib/icons.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { toastEnhance } from '#lib/helpers/actions.ts';
+	import { CircleCheckIcon, FolderOpenIcon, KeyRoundIcon, PlusIcon, XIcon } from '#lib/icons.ts';
 
 	interface Props {
 		open: boolean;
@@ -134,13 +134,14 @@
 				</Dialog.Title>
 				<Dialog.Description class="text-xs/relaxed text-muted-foreground">
 					Connect to a remote Dokku host over SSH. Credentials are encrypted at rest and never shown
-					again. The connection is probed with <code class="font-mono">dokku version</code> before
-					saving.
+					again. The connection is probed with <code class="font-mono">dokku version</code> before saving.
 				</Dialog.Description>
 			</Dialog.Header>
 
 			{#if serverError}
-				<p class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+				<p
+					class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+				>
 					{serverError}
 				</p>
 			{/if}
@@ -228,7 +229,9 @@
 			</div>
 
 			<div class="grid gap-1.5">
-				<Label for={authType === 'password' ? 'server-secret' : 'server-key-file'}>{authLabel}</Label>
+				<Label for={authType === 'password' ? 'server-secret' : 'server-key-file'}
+					>{authLabel}</Label
+				>
 				{#if authType === 'password'}
 					<Input
 						id="server-secret"
@@ -259,7 +262,9 @@
 								<p class="truncate text-xs font-medium">
 									{keyFileName ?? 'Pasted key'}
 								</p>
-								<p class="text-[0.6875rem] text-muted-foreground">Key loaded — contents are not shown</p>
+								<p class="text-[0.6875rem] text-muted-foreground">
+									Key loaded — contents are not shown
+								</p>
 							</div>
 							<Button
 								type="button"
@@ -301,7 +306,7 @@
 									bind:value={secret}
 									rows={4}
 									placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-									class="max-h-28 min-h-20 resize-none overflow-auto break-all font-mono text-xs [field-sizing:fixed]"
+									class="[field-sizing:fixed] max-h-28 min-h-20 resize-none overflow-auto font-mono text-xs break-all"
 									oninput={() => {
 										keyFileName = null;
 										if (!secret.trim()) {

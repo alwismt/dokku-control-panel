@@ -59,11 +59,6 @@ export function formatBytes(bytes: number | null | undefined, digits = 1): strin
 	return `${value.toFixed(unit === 0 ? 0 : digits)} ${BYTE_UNITS[unit]}`;
 }
 
-export function formatPercent(value: number | null | undefined, digits = 1): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return '—';
-	return `${value.toFixed(digits)}%`;
-}
-
 /** 93784 -> "1d 2h 3m". */
 export function formatUptime(totalSeconds: number): string {
 	let seconds = Math.max(0, Math.floor(totalSeconds));

@@ -83,6 +83,10 @@ scripts/      install.sh
 Makefile
 ```
 
+## Backend architecture
+
+See [backend architecture](docs/BACKEND_ARCHITECTURE.md) for package responsibilities, dependency wiring, lifecycle management, and verification commands.
+
 ## Security
 
 The web process must **never** run as root and must not be in the `docker`/`dokku` groups.

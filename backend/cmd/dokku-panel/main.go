@@ -10,9 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/alwismt/dokku-control-panel/backend/internal/api"
+	"github.com/alwismt/dokku-control-panel/backend/internal/app"
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
-	"github.com/alwismt/dokku-control-panel/backend/internal/db"
 	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
 )
 
@@ -35,16 +34,9 @@ func runExecutor() error {
 	if err != nil {
 		return err
 	}
-	server, err := executor.StartSocketServer(cfg)
-	if err != nil {
-		return err
-	}
-	defer server.Close()
-	log.Printf("dokku-panel executor listening on %s", cfg.SocketPath)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	<-ctx.Done()
-	return nil
+	return app.RunExecutor(ctx, cfg)
 }
 func serve() error {
 	if os.Geteuid() == 0 {
@@ -55,19 +47,16 @@ func serve() error {
 		return err
 	}
 	ctx := context.Background()
-	database, err := db.Open(ctx, cfg.DatabaseURL)
+	application, err := app.New(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer database.Close()
-	srvAPI := api.New(database, cfg)
-	defer srvAPI.Executor.Close()
-	if path, err := srvAPI.Auth.EnsureSetupToken(ctx); err != nil {
-		return err
-	} else if path != "" {
-		log.Printf("first-run setup token available at %s", path)
-	}
-	srv := &http.Server{Addr: cfg.Addr(), Handler: srvAPI.Routes(), ReadHeaderTimeout: 10 * time.Second}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		application.Close(cleanup)
+	}()
+	srv := &http.Server{Addr: cfg.Addr(), Handler: application.Handler(), ReadHeaderTimeout: 10 * time.Second, BaseContext: application.BaseContext}
 	errc := make(chan error, 1)
 	go func() {
 		log.Printf("dokku-panel listening on http://%s", cfg.Addr())
@@ -84,6 +73,6 @@ func serve() error {
 	case <-sig:
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		return application.Shutdown(shutdownCtx, srv)
 	}
 }

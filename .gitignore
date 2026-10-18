@@ -1,5 +1,9 @@
 node_modules
 
+.idea
+.pnpm-store
+.vscode
+
 # Output
 .output
 .vercel
@@ -28,7 +32,6 @@ test-results
 
 # Runtime data (SQLite DB, executor socket/audit log, one-time setup token)
 data/
-*.db
 *.db-shm
 *.db-wal
 *.db-journal

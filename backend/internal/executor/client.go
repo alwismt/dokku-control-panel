@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
 	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
+	sshtransport "github.com/alwismt/dokku-control-panel/backend/internal/ssh"
 )
 
 type Executor struct {
@@ -19,11 +19,11 @@ type Executor struct {
 	ResolveTarget func(context.Context, string) (SSHTarget, error)
 	fixtures      *FixtureExecutor
 	runner        *Runner
-	SSH           *SSHManager
+	SSH           *sshtransport.SSHManager
 }
 
 func New(cfg config.Config) *Executor {
-	e := &Executor{Config: cfg, runner: NewRunner(cfg.DokkuBin), SSH: NewSSHManager()}
+	e := &Executor{Config: cfg, runner: NewRunner(cfg.DokkuBin), SSH: sshtransport.NewSSHManager()}
 	if cfg.UseFixtures && os.Getenv("NODE_ENV") != "production" {
 		e.fixtures = NewFixtureExecutor()
 	}
@@ -42,7 +42,7 @@ func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, 
 		if err != nil {
 			return ExecResult{}, err
 		}
-		return e.SSH.run(ctx, meta.ServerID, target, BuildRemoteCommand(remoteBinary(target, built.Binary), built.Argv), built.Spec.Timeout, built.Spec.MaxBuffer), nil
+		return ExecResult(e.SSH.Run(ctx, meta.ServerID, transportTarget(target), BuildRemoteCommand(remoteBinary(target, built.Binary), built.Argv), built.Spec.Timeout, built.Spec.MaxBuffer)), nil
 	}
 	if e.fixtures != nil {
 		return e.fixtures.Run(op, built.Args), nil
@@ -67,7 +67,7 @@ func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, 
 		if err != nil {
 			return nil, err
 		}
-		return e.SSH.stream(meta.ServerID, target, StreamSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, Binary: built.Binary}, h, !built.Spec.Mutating, false), nil
+		return e.SSH.Stream(meta.ServerID, transportTarget(target), BuildRemoteCommand(remoteBinary(target, built.Binary), built.Argv), built.Spec.Timeout, transportHandlers(h), !built.Spec.Mutating), nil
 	}
 	if e.fixtures != nil {
 		return e.fixtures.Stream(op, built.Args, h), nil
@@ -198,34 +198,12 @@ func (e *Executor) socketStream(op string, args map[string]any, timeout time.Dur
 }
 
 type SSHTarget struct {
-	Host                                     string
-	Port                                     int
-	Username, Password, PrivateKey, DokkuBin string
-}
-
-func ShellEscape(arg string) string {
-	if arg == "" {
-		return "''"
-	}
-	if regexpSafe(arg) {
-		return arg
-	}
-	return "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
-}
-func regexpSafe(s string) bool {
-	for _, r := range s {
-		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("_./:=@%+,-", r)) {
-			return false
-		}
-	}
-	return true
-}
-func BuildRemoteCommand(bin string, argv []string) string {
-	parts := append([]string{bin}, argv...)
-	for i, p := range parts {
-		parts[i] = ShellEscape(p)
-	}
-	return strings.Join(parts, " ")
+	Host       string
+	Port       int
+	Username   string
+	Password   string `json:"-"`
+	PrivateKey string `json:"-"`
+	DokkuBin   string
 }
 
 func (e *Executor) Close() { e.SSH.Close() }
@@ -236,5 +214,5 @@ func (e *Executor) RunProbe(ctx context.Context, serverID string, command string
 	if err != nil {
 		return ExecResult{}, err
 	}
-	return e.SSH.run(ctx, serverID, target, command, timeout, maxBuffer), nil
+	return ExecResult(e.SSH.Run(ctx, serverID, transportTarget(target), command, timeout, maxBuffer)), nil
 }

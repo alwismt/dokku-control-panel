@@ -18,10 +18,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/alwismt/dokku-control-panel/backend/internal/config"
-	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 	"golang.org/x/crypto/scrypt"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/alwismt/dokku-control-panel/backend/internal/config"
+	"github.com/alwismt/dokku-control-panel/backend/internal/model"
+	"github.com/alwismt/dokku-control-panel/backend/internal/repo"
+	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 )
 
 const SessionCookieName = "dokku-panel.session_token"
@@ -33,18 +36,16 @@ var ErrSetupComplete = errors.New("setup has already been completed")
 var ErrInvalidSetupToken = errors.New("invalid setup token")
 
 type Service struct {
-	DB      *sql.DB
-	Config  config.Config
-	setupMu sync.Mutex
-}
-type User struct{ ID, Name, Email, Role string }
-type Session struct {
-	ID, Token string
-	ExpiresAt time.Time
-	User      User
+	repository                   *repo.Auth
+	audit                        *repo.Activity
+	loginIP, loginAccount, setup *security.RateLimiter
+	Config                       config.Config
+	setupMu                      sync.Mutex
 }
 
-func New(db *sql.DB, cfg config.Config) *Service { return &Service{DB: db, Config: cfg} }
+func New(repository *repo.Auth, audit *repo.Activity, cfg config.Config) *Service {
+	return &Service{repository: repository, audit: audit, Config: cfg, loginIP: security.NewRateLimiter(5, 15*time.Minute, 0), loginAccount: security.NewRateLimiter(10, 15*time.Minute, 0), setup: security.NewRateLimiter(5, 15*time.Minute, 30*time.Minute)}
+}
 
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
@@ -100,15 +101,11 @@ func (s *Service) EnsureSetupToken(ctx context.Context) (string, error) {
 		}
 		return "", err
 	}
-	security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "setup.token.created", Result: "success"})
+	security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "setup.token.created", Result: "success"})
 	return path, nil
 }
 
-func (s *Service) HasUsers(ctx context.Context) (bool, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM "user"`).Scan(&n)
-	return n > 0, err
-}
+func (s *Service) HasUsers(ctx context.Context) (bool, error) { return s.repository.HasUsers(ctx) }
 func (s *Service) verifySetupToken(candidate string) bool {
 	b, err := os.ReadFile(s.Config.SetupTokenFile)
 	if err != nil {
@@ -121,9 +118,9 @@ func (s *Service) verifySetupToken(candidate string) bool {
 func sha256String(v string) string { h := sha256.Sum256([]byte(v)); return hex.EncodeToString(h[:]) }
 
 func (s *Service) CreateFirstAdmin(ctx context.Context, token, email, password, name, ip string) (string, error) {
-	status := security.SetupLimiter.Check(ip)
+	status := s.setup.Check(ip)
 	if !status.Allowed {
-		security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "setup.blocked", IP: ip, Result: "error", Message: "Rate limited"})
+		security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "setup.blocked", IP: ip, Result: "error", Message: "Rate limited"})
 		return "", fmt.Errorf("rate limited")
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
@@ -141,8 +138,8 @@ func (s *Service) CreateFirstAdmin(ctx context.Context, token, email, password, 
 		return "", ErrSetupComplete
 	}
 	if !s.verifySetupToken(token) {
-		security.SetupLimiter.RecordFailure(ip)
-		security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "setup.token.invalid", IP: ip, Result: "error"})
+		s.setup.RecordFailure(ip)
+		security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "setup.token.invalid", IP: ip, Result: "error"})
 		return "", ErrInvalidSetupToken
 	}
 	hash, err := HashPassword(password)
@@ -152,85 +149,67 @@ func (s *Service) CreateFirstAdmin(ctx context.Context, token, email, password, 
 	now := time.Now().UnixMilli()
 	userID := security.NewID()
 	acctID := security.NewID()
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO "user" (id,name,email,email_verified,created_at,updated_at,role) VALUES (?,?,?,?,?,?,?)`, userID, name, email, 1, now, now, "admin"); err != nil {
-		return "", err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`, acctID, userID, "credential", userID, hash, now, now); err != nil {
-		return "", err
-	}
-	_, _ = tx.ExecContext(ctx, `INSERT OR IGNORE INTO settings (key,value,updated_by,updated_at) VALUES ('setup.complete','true',?,?)`, userID, now)
-	if err = tx.Commit(); err != nil {
+	if err := s.repository.CreateAdmin(ctx, userID, acctID, name, email, hash, now); err != nil {
 		return "", err
 	}
 	_ = os.Remove(s.Config.SetupTokenFile)
-	security.SetupLimiter.Reset(ip)
-	security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "setup.completed", Actor: &security.Actor{ID: userID, Email: email}, IP: ip, Result: "success"})
+	s.setup.Reset(ip)
+	security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "setup.completed", Actor: &security.Actor{ID: userID, Email: email}, IP: ip, Result: "success"})
 	return userID, nil
 }
 
-func (s *Service) Login(ctx context.Context, w http.ResponseWriter, r *http.Request, email, password string) (*Session, error) {
+func (s *Service) Login(ctx context.Context, w http.ResponseWriter, r *http.Request, email, password string) (*model.Session, error) {
 	ip := ClientIP(r)
 	normalized := strings.ToLower(strings.TrimSpace(email))
 	ipKey := "ip:" + ip
 	acctKey := "acct:" + normalized
-	ipStatus, acctStatus := security.LoginIPLimiter.Check(ipKey), security.LoginAccountLimiter.Check(acctKey)
+	ipStatus, acctStatus := s.loginIP.Check(ipKey), s.loginAccount.Check(acctKey)
 	if !ipStatus.Allowed || !acctStatus.Allowed {
-		security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "auth.login.blocked", IP: ip, Result: "error"})
+		security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "auth.login.blocked", IP: ip, Result: "error"})
 		return nil, fmt.Errorf("rate limited")
 	}
-	var u User
-	var hash string
-	err := s.DB.QueryRowContext(ctx, `SELECT u.id, u.name, u.email, u.role, a.password FROM "user" u JOIN account a ON a.user_id=u.id WHERE lower(u.email)=? AND a.provider_id='credential' LIMIT 1`, normalized).Scan(&u.ID, &u.Name, &u.Email, &u.Role, &hash)
+	u, hash, err := s.repository.Credentials(ctx, normalized)
 	if err != nil || !VerifyPassword(hash, password) {
-		security.LoginIPLimiter.RecordFailure(ipKey)
-		security.LoginAccountLimiter.RecordFailure(acctKey)
-		security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "auth.login.failure", Actor: &security.Actor{Email: normalized}, IP: ip, Result: "error"})
+		s.loginIP.RecordFailure(ipKey)
+		s.loginAccount.RecordFailure(acctKey)
+		security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "auth.login.failure", Actor: &security.Actor{Email: normalized}, IP: ip, Result: "error"})
 		return nil, ErrInvalidCredentials
 	}
-	security.LoginIPLimiter.Reset(ipKey)
-	security.LoginAccountLimiter.Reset(acctKey)
+	s.loginIP.Reset(ipKey)
+	s.loginAccount.Reset(acctKey)
 	sess, err := s.createSession(ctx, u, r)
 	if err != nil {
 		return nil, err
 	}
 	s.setCookie(w, sess.Token, sess.ExpiresAt)
-	security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "auth.login.success", Actor: &security.Actor{Email: normalized}, IP: ip, Result: "success"})
+	security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "auth.login.success", Actor: &security.Actor{Email: normalized}, IP: ip, Result: "success"})
 	return sess, nil
 }
 
 func (s *Service) Logout(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	if token := sessionToken(r); token != "" {
-		_, _ = s.DB.ExecContext(ctx, `DELETE FROM session WHERE token=?`, token)
+		_ = s.repository.DeleteSession(ctx, token)
 	}
 	s.clearCookie(w)
-	security.AuditSecurity(ctx, s.DB, security.AuditInput{Event: "auth.logout", IP: ClientIP(r), Result: "success"})
+	security.AuditSecurity(ctx, s.audit.SecurityAudit, security.AuditInput{Event: "auth.logout", IP: ClientIP(r), Result: "success"})
 }
-func (s *Service) GetSession(ctx context.Context, r *http.Request) (*Session, error) {
+func (s *Service) GetSession(ctx context.Context, r *http.Request) (*model.Session, error) {
 	token := sessionToken(r)
 	if token == "" {
 		return nil, sql.ErrNoRows
 	}
-	var sess Session
-	var exp int64
-	err := s.DB.QueryRowContext(ctx, `SELECT s.id,s.token,s.expires_at,u.id,u.name,u.email,u.role FROM session s JOIN "user" u ON u.id=s.user_id WHERE s.token=?`, token).Scan(&sess.ID, &sess.Token, &exp, &sess.User.ID, &sess.User.Name, &sess.User.Email, &sess.User.Role)
+	sess, err := s.repository.Session(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	sess.ExpiresAt = time.UnixMilli(exp)
 	if time.Now().After(sess.ExpiresAt) {
-		_, _ = s.DB.ExecContext(ctx, `DELETE FROM session WHERE token=?`, token)
+		_ = s.repository.DeleteSession(ctx, token)
 		return nil, sql.ErrNoRows
 	}
-	return &sess, nil
+	return sess, nil
 }
 func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error {
-	var hash string
-	err := s.DB.QueryRowContext(ctx, `SELECT password FROM account WHERE user_id=? AND provider_id='credential'`, userID).Scan(&hash)
+	hash, err := s.repository.PasswordHash(ctx, userID)
 	if err != nil || !VerifyPassword(hash, oldPassword) {
 		return ErrInvalidCredentials
 	}
@@ -238,18 +217,14 @@ func (s *Service) ChangePassword(ctx context.Context, userID, oldPassword, newPa
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE account SET password=?, updated_at=? WHERE user_id=? AND provider_id='credential'`, newHash, time.Now().UnixMilli(), userID)
-	if err == nil {
-		_, _ = s.DB.ExecContext(ctx, `DELETE FROM session WHERE user_id=?`, userID)
-	}
-	return err
+	return s.repository.ChangePassword(ctx, userID, newHash, time.Now().UnixMilli())
 }
 
 func (s *Service) RequireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sess, err := s.GetSession(r.Context(), r)
 		if err != nil || sess.User.Role != "admin" {
-			security.AuditSecurity(r.Context(), s.DB, security.AuditInput{Event: "auth.unauthenticated", IP: ClientIP(r), Result: "error"})
+			security.AuditSecurity(r.Context(), s.audit.SecurityAudit, security.AuditInput{Event: "auth.unauthenticated", IP: ClientIP(r), Result: "error"})
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -257,15 +232,15 @@ func (s *Service) RequireAdmin(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Service) createSession(ctx context.Context, u User, r *http.Request) (*Session, error) {
+func (s *Service) createSession(ctx context.Context, u model.User, r *http.Request) (*model.Session, error) {
 	tok := make([]byte, 32)
 	if _, err := rand.Read(tok); err != nil {
 		return nil, err
 	}
 	token := base64.RawURLEncoding.EncodeToString(tok)
 	now := time.Now()
-	sess := &Session{ID: security.NewID(), Token: token, ExpiresAt: now.Add(sessionLifetime), User: u}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO session (id,expires_at,token,created_at,updated_at,ip_address,user_agent,user_id) VALUES (?,?,?,?,?,?,?,?)`, sess.ID, sess.ExpiresAt.UnixMilli(), token, now.UnixMilli(), now.UnixMilli(), ClientIP(r), r.UserAgent(), u.ID)
+	sess := &model.Session{ID: security.NewID(), Token: token, ExpiresAt: now.Add(sessionLifetime), User: u}
+	err := s.repository.CreateSession(ctx, sess, now.UnixMilli(), ClientIP(r), r.UserAgent())
 	return sess, err
 }
 func (s *Service) cookieName() string {

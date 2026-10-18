@@ -257,7 +257,9 @@ func (f *FixtureExecutor) Run(op string, args map[string]any) ExecResult {
 
 func (f *FixtureExecutor) Stream(op string, args map[string]any, h StreamHandlers) StreamHandle {
 	closed := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer func() { h.OnEnd(StreamEnd{ExitCode: intPtr(0), Reason: "exit"}) }()
 		switch op {
 		case "apps.create":
@@ -292,7 +294,7 @@ func (f *FixtureExecutor) Stream(op string, args map[string]any, h StreamHandler
 			}
 		}
 	}()
-	return closeHandle(sync.OnceFunc(func() { close(closed) }))
+	return closeHandle(sync.OnceFunc(func() { close(closed); <-done }))
 }
 
 type closeHandle func()

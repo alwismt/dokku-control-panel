@@ -2,7 +2,6 @@ package security
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"log"
 	"time"
@@ -18,7 +17,7 @@ type AuditInput struct {
 	Details map[string]any
 }
 
-func AuditSecurity(ctx context.Context, db *sql.DB, in AuditInput) {
+func AuditSecurity(ctx context.Context, persist func(context.Context, AuditInput) error, in AuditInput) {
 	details := map[string]any{}
 	for k, v := range in.Details {
 		details[k] = v
@@ -32,21 +31,10 @@ func AuditSecurity(ctx context.Context, db *sql.DB, in AuditInput) {
 	}
 	b, _ := json.Marshal(line)
 	log.Print(string(b))
-	if db == nil {
+	if persist == nil {
 		return
 	}
-	id := NewID()
-	meta := SerializeMetadata(details)
-	var userID, userEmail any
-	if in.Actor != nil {
-		userID = in.Actor.ID
-		userEmail = in.Actor.Email
-	}
-	_, _ = db.ExecContext(ctx, `INSERT INTO activity_logs (id, action, resource_type, user_id, user_email, result, message, metadata) VALUES (?, ?, 'security', ?, ?, ?, ?, ?)`, id, in.Event, userID, userEmail, in.Result, RedactSecretsInText(in.Message), metaValue(meta))
-}
-func metaValue(s *string) any {
-	if s == nil {
-		return nil
-	}
-	return *s
+	in.Message = RedactSecretsInText(in.Message)
+	in.Details = SanitizeMetadata(details).(map[string]any)
+	_ = persist(ctx, in)
 }

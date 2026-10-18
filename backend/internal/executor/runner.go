@@ -150,6 +150,7 @@ func (h *processHandle) Close() {
 		if h.cmd != nil && h.cmd.Process != nil {
 			_ = syscall.Kill(-h.cmd.Process.Pid, syscall.SIGKILL)
 		}
+		<-h.done
 	}
 }
 func (r *Runner) Stream(spec StreamSpec, handlers StreamHandlers) StreamHandle {

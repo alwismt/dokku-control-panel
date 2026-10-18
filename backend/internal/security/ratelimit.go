@@ -74,8 +74,3 @@ func (r *RateLimiter) checkLocked(key string, now time.Time) RateLimitStatus {
 	}
 	return RateLimitStatus{Allowed: true, Remaining: rem}
 }
-
-var LoginIPLimiter = NewRateLimiter(5, 15*time.Minute, 0)
-var LoginAccountLimiter = NewRateLimiter(10, 15*time.Minute, 0)
-var SetupLimiter = NewRateLimiter(5, 15*time.Minute, 30*time.Minute)
-var ClientErrorLimiter = NewRateLimiter(30, time.Minute, time.Minute)

@@ -14,6 +14,7 @@ import (
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
 	"github.com/alwismt/dokku-control-panel/backend/internal/db"
 	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
+	"github.com/alwismt/dokku-control-panel/backend/internal/httpx"
 	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 )
 
@@ -29,7 +30,7 @@ func TestBrowserSecretBoundaryAndAuditedReveal(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := strings.Repeat("backend-secret", 4)
-	s := New(database, config.Config{UseFixtures: true, BetterAuthSecret: key, Origin: "https://panel.test"})
+	s := newTestServer(database, config.Config{UseFixtures: true, BetterAuthSecret: key, Origin: "https://panel.test"})
 	defer s.Executor.Close()
 	handler := s.Routes()
 	call := func(method, path, token, origin string, body any) *httptest.ResponseRecorder {
@@ -102,7 +103,7 @@ func TestErrorsNeverReturnConfigOutput(t *testing.T) {
 	}
 	for _, err := range []error{&dokku.Error{Code: "FAILED", Message: "PASSWORD=hidden-error-secret"}, &security.HTTPError{Status: 400, Message: "PASSWORD=hidden-error-secret"}} {
 		w := httptest.NewRecorder()
-		writeErr(w, nil, err)
+		httpx.WriteError(w, nil, err)
 		if strings.Contains(w.Body.String(), "hidden-error-secret") {
 			t.Fatal(w.Body.String())
 		}

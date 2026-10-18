@@ -14,7 +14,7 @@ import (
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
 	"github.com/alwismt/dokku-control-panel/backend/internal/db"
 	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
-	"github.com/alwismt/dokku-control-panel/backend/internal/services"
+	"github.com/alwismt/dokku-control-panel/backend/internal/httpx"
 )
 
 func TestSelectedServerStatusAndUnavailableData(t *testing.T) {
@@ -28,7 +28,7 @@ func TestSelectedServerStatusAndUnavailableData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(database, config.Config{UseFixtures: true, ExecutorSocket: "/missing-local.sock", BetterAuthSecret: strings.Repeat("s", 32)})
+	s := newTestServer(database, config.Config{UseFixtures: true, ExecutorSocket: "/missing-local.sock", BetterAuthSecret: strings.Repeat("s", 32)})
 	resolved := 0
 	s.Executor.ResolveTarget = func(_ context.Context, id string) (executor.SSHTarget, error) {
 		resolved++
@@ -43,7 +43,7 @@ func TestSelectedServerStatusAndUnavailableData(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "test-session"})
-		r.AddCookie(&http.Cookie{Name: services.ActiveServerCookie, Value: server})
+		r.AddCookie(&http.Cookie{Name: httpx.ActiveServerCookie, Value: server})
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		var body map[string]any

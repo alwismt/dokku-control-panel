@@ -10,11 +10,13 @@ BIN      ?= dokku-panel
 FRONTEND := frontend
 EMBED    := backend/internal/webembed/assets
 
-dev: ## Run Go API (:8080) + Vite HMR (:5173) with USE_FIXTURES
-	@set -a; [ -f .env ] && . ./.env; set +a; \
+dev: ## Run Go API (:7290) + Vite HMR (:5173) with USE_FIXTURES
+	@panel_dev_port="$${PORT:-}"; \
+	set -a; [ -f .env ] && . ./.env; set +a; \
 	export USE_FIXTURES=$${USE_FIXTURES:-true}; \
 	export ORIGIN=$${ORIGIN:-http://localhost:5173}; \
-	export PORT=$${PORT:-8080}; \
+	export PORT=$${panel_dev_port:-$${PORT:-7290}}; \
+	unset panel_dev_port; \
 	export HOST=$${HOST:-127.0.0.1}; \
 	$(GO) run ./backend/cmd/dokku-panel serve & \
 	GO_PID=$$!; \

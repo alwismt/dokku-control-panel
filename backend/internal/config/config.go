@@ -41,7 +41,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		ExecutorSocket: strings.TrimSpace(getenv("EXECUTOR_SOCKET")),
 		SetupTokenFile: strings.TrimSpace(getenv("SETUP_TOKEN_FILE")),
 		Host:           strings.TrimSpace(getenv("HOST")),
-		Port:           8080,
+		Port:           7290,
 		UseFixtures:    strings.EqualFold(strings.TrimSpace(getenv("USE_FIXTURES")), "true"),
 	}
 	cfg.BetterAuthSecret = getenv("BETTER_AUTH_SECRET")
@@ -49,7 +49,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		cfg.DatabaseURL = filepath.Join("data", "dokku-panel.db")
 	}
 	if cfg.Origin == "" {
-		cfg.Origin = "http://127.0.0.1:8080"
+		cfg.Origin = "http://127.0.0.1:7290"
 	}
 	if len(cfg.BetterAuthSecret) < 32 {
 		return cfg, errors.New("BETTER_AUTH_SECRET must be at least 32 characters")

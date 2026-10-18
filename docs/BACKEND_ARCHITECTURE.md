@@ -49,11 +49,14 @@ replayed.
 
 ## Compatibility and security
 
-`make dev` still runs Go and Vite with its existing ports, proxy and environment
-loading. Direct `serve` startup loads `.env` without overriding process variables.
+`make dev` runs Go on port `7290` and Vite on port `5173`. The API proxy
+follows `PORT`, with an explicit `GO_API_URL` taking precedence. Direct `serve` startup
+loads `.env` without overriding process variables.
 The privileged executor reads only its dedicated process configuration. `make
 build` still builds Svelte, synchronizes embedded assets and creates the same Go
-executable. Linux AMD64 and ARM64 targets remain available.
+executable. It serves the embedded frontend and API at `http://localhost:7290`
+by default; `PORT` overrides the listener. Linux AMD64 and ARM64 targets remain
+available.
 
 The refactor introduces no SQLite schema migration, frontend change, dependency,
 remote agent or managed-server installation. Authorization, privilege separation,

@@ -56,7 +56,7 @@ DOKKU_BIN=/usr/bin/dokku
 EXECUTOR_SOCKET=${RUN_DIR}/executor.sock
 SETUP_TOKEN_FILE=${DATA_DIR}/setup.token
 HOST=127.0.0.1
-PORT=3000
+PORT=7290
 USE_FIXTURES=false
 EOF
   chmod 0600 "${ENV_FILE}"

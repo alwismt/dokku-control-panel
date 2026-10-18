@@ -4,7 +4,7 @@ Step-by-step install of Dokku Control Panel on the **same host that runs Dokku 0
 unprivileged-by-design systemd services and your existing Nginx.
 
 ```
-Browser ─HTTPS─▶ Nginx (host) ─▶ 127.0.0.1:3000  dokku-panel.service            (user: dokku-panel)
+Browser ─HTTPS─▶ Nginx (host) ─▶ 127.0.0.1:7290  dokku-panel.service            (user: dokku-panel)
                                          │
                                          │ Unix socket /run/dokku-panel/executor.sock
                                          ▼
@@ -20,7 +20,7 @@ Browser ─HTTPS─▶ Nginx (host) ─▶ 127.0.0.1:3000  dokku-panel.service  
 >   that way.
 > - **Do not mount `/var/run/docker.sock`** into anything, and do not add the web user to the
 >   `docker` or `dokku` groups. Docker socket access is root on the host.
-> - **Do not expose port 3000 publicly.** The app binds to `127.0.0.1`; only Nginx talks to it.
+> - **Do not expose port 7290 publicly.** The app binds to `127.0.0.1`; only Nginx talks to it.
 > - Nothing in this repository changes your system for you. Every command below is run by you, as
 >   root (or with `sudo`), after you have read it.
 > - Never set `USE_FIXTURES=true` on a real server.
@@ -195,8 +195,8 @@ Checks:
 
 ```sh
 ls -l /run/dokku-panel/executor.sock       # srw-rw---- dokku-panel-executor dokku-panel-socket
-curl -sI http://127.0.0.1:3000/login     # HTTP/1.1 200 (or a redirect to /setup on first run)
-sudo ss -ltnp | grep ':3000'             # must be bound to 127.0.0.1 only
+curl -sI http://127.0.0.1:7290/login     # HTTP/1.1 200 (or a redirect to /setup on first run)
+sudo ss -ltnp | grep ':7290'             # must be bound to 127.0.0.1 only
 ```
 
 If a unit fails, `systemd-analyze security dokku-panel.service` helps review the sandbox, and the
@@ -213,7 +213,7 @@ sudoedit /etc/nginx/conf.d/dokku-panel.conf        # replace dokku-panel.example
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-It terminates TLS, redirects HTTP to HTTPS, proxies to `127.0.0.1:3000`, sets security headers,
+It terminates TLS, redirects HTTP to HTTPS, proxies to `127.0.0.1:7290`, sets security headers,
 overwrites `X-Forwarded-For` (the app is configured with `XFF_DEPTH=1`), and disables buffering for
 the live-log Server-Sent Events endpoint (`/api/apps/logs/`). Make sure `ORIGIN` in the env file is
 exactly the HTTPS URL users visit, then `sudo systemctl restart dokku-panel`.

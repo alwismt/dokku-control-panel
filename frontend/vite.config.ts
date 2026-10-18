@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 
-const goProxy = process.env.GO_API_URL ?? 'http://127.0.0.1:8080';
+const goProxy = process.env.GO_API_URL ?? `http://127.0.0.1:${process.env.PORT?.trim() || '7290'}`;
 
 export default defineConfig({
 	plugins: [

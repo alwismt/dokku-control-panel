@@ -29,10 +29,10 @@ func TestLoadFromEnvDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Origin != "http://127.0.0.1:8080" {
+	if cfg.Origin != "http://127.0.0.1:7290" {
 		t.Fatalf("origin default: %q", cfg.Origin)
 	}
-	if cfg.Port != 8080 || cfg.Host != "127.0.0.1" {
+	if cfg.Port != 7290 || cfg.Host != "127.0.0.1" {
 		t.Fatalf("host/port: %s:%d", cfg.Host, cfg.Port)
 	}
 }
@@ -42,13 +42,13 @@ func TestLoadMissingDotEnvOK(t *testing.T) {
 	t.Chdir(dir)
 
 	t.Setenv("BETTER_AUTH_SECRET", "01234567890123456789012345678901")
-	t.Setenv("ORIGIN", "http://localhost:8080")
+	t.Setenv("ORIGIN", "http://localhost:7290")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Origin != "http://localhost:8080" {
+	if cfg.Origin != "http://localhost:7290" {
 		t.Fatalf("got origin %q", cfg.Origin)
 	}
 }
@@ -58,22 +58,26 @@ func TestLoadDotEnvDoesNotOverwriteExistingEnv(t *testing.T) {
 	t.Chdir(dir)
 
 	envPath := filepath.Join(dir, ".env")
-	content := "BETTER_AUTH_SECRET=from-dotenv-file-must-be-32chars!!\nORIGIN=http://from-dotenv:5173\n"
+	content := "BETTER_AUTH_SECRET=from-dotenv-file-must-be-32chars!!\nORIGIN=http://from-dotenv:5173\nPORT=9100\n"
 	if err := os.WriteFile(envPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	t.Setenv("BETTER_AUTH_SECRET", "from-process-env-must-be-32chars!!")
-	t.Setenv("ORIGIN", "http://localhost:8080")
+	t.Setenv("PORT", "9123")
+	t.Setenv("ORIGIN", "http://localhost:7290")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.Port != 9123 {
+		t.Fatalf("PORT env should win, got %d", cfg.Port)
+	}
 	if cfg.BetterAuthSecret != "from-process-env-must-be-32chars!!" {
 		t.Fatalf("env should win over .env, got %q", cfg.BetterAuthSecret)
 	}
-	if cfg.Origin != "http://localhost:8080" {
+	if cfg.Origin != "http://localhost:7290" {
 		t.Fatalf("ORIGIN env should win, got %q", cfg.Origin)
 	}
 }
@@ -83,12 +87,14 @@ func TestLoadReadsDotEnvWhenUnset(t *testing.T) {
 	t.Chdir(dir)
 
 	secret := "from-dotenv-only-value-32chars!!!"
-	content := "BETTER_AUTH_SECRET=" + secret + "\nORIGIN=http://localhost:5173\n"
+	content := "BETTER_AUTH_SECRET=" + secret + "\nORIGIN=http://localhost:5173\nPORT=9100\n"
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	// Clear so dotenv can populate (t.Setenv with empty may still "set" the key).
+	t.Setenv("PORT", "")
+	os.Unsetenv("PORT")
 	os.Unsetenv("BETTER_AUTH_SECRET")
 	os.Unsetenv("ORIGIN")
 	t.Cleanup(func() {
@@ -100,10 +106,55 @@ func TestLoadReadsDotEnvWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.Port != 9100 {
+		t.Fatalf("expected port from .env, got %d", cfg.Port)
+	}
 	if cfg.BetterAuthSecret != secret {
 		t.Fatalf("expected secret from .env, got %q", cfg.BetterAuthSecret)
 	}
 	if cfg.Origin != "http://localhost:5173" {
 		t.Fatalf("expected origin from .env, got %q", cfg.Origin)
+	}
+}
+
+func TestLoadFromEnvPort(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        int
+		invalid     bool
+	}{
+		{name: "unset", want: 7290},
+		{name: "whitespace", value: "  ", want: 7290},
+		{name: "override", value: "7311", want: 7311},
+		{name: "trimmed override", value: " 7311 ", want: 7311},
+		{name: "maximum", value: "65535", want: 65535},
+		{name: "zero", value: "0", invalid: true},
+		{name: "negative", value: "-1", invalid: true},
+		{name: "out of range", value: "65536", invalid: true},
+		{name: "non-numeric", value: "invalid", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := LoadFromEnv(func(key string) string {
+				switch key {
+				case "BETTER_AUTH_SECRET":
+					return "01234567890123456789012345678901"
+				case "PORT":
+					return tc.value
+				}
+				return ""
+			})
+			if tc.invalid {
+				if err == nil {
+					t.Fatal("expected invalid PORT error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Port != tc.want {
+				t.Fatalf("got port %d, want %d", cfg.Port, tc.want)
+			}
+		})
 	}
 }

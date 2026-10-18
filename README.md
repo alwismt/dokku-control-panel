@@ -41,8 +41,11 @@ cd frontend && pnpm install && cd ..
 make dev
 ```
 
-- Vite HMR: http://localhost:5173 (proxies `/api` → Go `:8080`)
-- Go API: http://127.0.0.1:8080
+- Vite HMR: http://localhost:5173 (proxies `/api` → Go `:7290`)
+- Go API: http://127.0.0.1:7290
+
+Set `PORT` to use another backend port; the development proxy follows it.
+`GO_API_URL` can explicitly override the development proxy target.
 
 `USE_FIXTURES=true` serves in-memory fake Dokku data when `NODE_ENV` is not `production`.
 Production units explicitly set `USE_FIXTURES=false`.
@@ -68,6 +71,9 @@ Production units explicitly set `USE_FIXTURES=false`.
 make build
 ./dokku-panel serve
 ```
+
+The executable serves the embedded frontend and API at [http://localhost:7290](http://localhost:7290)
+by default. Set `PORT` to change the listener and `ORIGIN` when using a different public URL.
 
 Both runtime services use the same Go binary: `dokku-panel serve` and `dokku-panel executor`.
 Node.js and pnpm are required only for frontend development and builds. The executor reads

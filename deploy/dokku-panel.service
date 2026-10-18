@@ -1,4 +1,4 @@
-# Dokku Control Panel - Go web server (embedded SPA + /api)
+# Dokku Control Panel - Go web server
 #
 # Install:   sudo cp deploy/dokku-panel.service /etc/systemd/system/dokku-panel.service
 # See:       deploy/INSTALL.md
@@ -22,7 +22,7 @@ WorkingDirectory=/opt/dokku-panel
 EnvironmentFile=-/opt/dokku-panel/dokku-panel.env
 EnvironmentFile=-/etc/dokku-panel/dokku-panel.env
 Environment=HOST=127.0.0.1
-Environment=PORT=3000
+Environment=PORT=7290
 Environment=USE_FIXTURES=false
 
 ExecStart=/opt/dokku-panel/dokku-panel serve

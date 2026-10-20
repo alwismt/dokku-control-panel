@@ -70,6 +70,15 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	var hasHostKeyFingerprint int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('servers') WHERE name = 'host_key_fingerprint'`).Scan(&hasHostKeyFingerprint); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	if hasHostKeyFingerprint != 0 {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE servers DROP COLUMN host_key_fingerprint`); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
 	return nil
 }
 

@@ -162,6 +162,17 @@ USE_FIXTURES=false
 sudo install -m 0644 /dev/null /etc/dokku-panel/executor.env
 ```
 
+Local Docker discovery needs no Docker-specific environment settings. The executing process
+finds Docker automatically and uses that user's current Docker context, including any existing
+explicit Docker environment overrides. Docker must be running and accessible to that user.
+`EXECUTOR_SOCKET` selects the panel's privileged helper; it must never point to the Docker
+executable or Docker daemon socket. Keep it set for this production deployment to preserve
+privilege separation.
+
+Executor-only overrides belong in `executor.env`: `EXECUTOR_SOCKET`, `EXECUTOR_SOCKET_MODE`
+(octal), `EXECUTOR_SOCKET_GID` (numeric socket-owning group), and `EXECUTOR_AUDIT_LOG`
+(JSON-lines output; `-` means stdout only). The executor does not load the web app's `.env`.
+
 The unit file already sets the socket (`/run/dokku-panel/executor.sock`, mode `660`, group
 `dokku-panel-socket`), the audit log (`/var/log/dokku-panel/executor-audit.log`) and `DOKKU_BIN`.
 

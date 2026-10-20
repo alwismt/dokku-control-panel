@@ -2,6 +2,7 @@ package dokku
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 
@@ -30,6 +31,15 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// ExecutorError preserves capability errors instead of reporting a disconnected host.
+func ExecutorError(err error) *Error {
+	var de *Error
+	if errors.As(err, &de) {
+		return &Error{Code: de.Code, Message: security.SafeErrorMessage(de, "Executor unavailable")}
+	}
+	return &Error{Code: "EXECUTOR_UNAVAILABLE", Message: security.SafeErrorMessage(err, "Executor unavailable")}
+}
 
 func FailureToError(op string, result ExecResult) *Error {
 	if result.TimedOut {
@@ -72,7 +82,7 @@ type ExecFunc func(ctx context.Context, op string, args map[string]any, meta Req
 func RunOp(ctx context.Context, exec ExecFunc, op string, args map[string]any, meta RequestMeta) (string, error) {
 	res, err := exec(ctx, op, args, meta)
 	if err != nil {
-		return "", &Error{Code: "EXECUTOR_UNAVAILABLE", Message: security.SafeErrorMessage(err, "Executor unavailable")}
+		return "", ExecutorError(err)
 	}
 	if !res.Ok {
 		return "", FailureToError(op, res)
@@ -83,7 +93,7 @@ func RunOp(ctx context.Context, exec ExecFunc, op string, args map[string]any, m
 func RunOpCombined(ctx context.Context, exec ExecFunc, op string, args map[string]any, meta RequestMeta) (string, error) {
 	res, err := exec(ctx, op, args, meta)
 	if err != nil {
-		return "", &Error{Code: "EXECUTOR_UNAVAILABLE", Message: security.SafeErrorMessage(err, "Executor unavailable")}
+		return "", ExecutorError(err)
 	}
 	if !res.Ok {
 		return "", FailureToError(op, res)
@@ -94,7 +104,7 @@ func RunOpCombined(ctx context.Context, exec ExecFunc, op string, args map[strin
 func RunOpRaw(ctx context.Context, exec ExecFunc, op string, args map[string]any, meta RequestMeta) (ExecResult, error) {
 	res, err := exec(ctx, op, args, meta)
 	if err != nil {
-		return ExecResult{}, &Error{Code: "EXECUTOR_UNAVAILABLE", Message: security.SafeErrorMessage(err, "Executor unavailable")}
+		return ExecResult{}, ExecutorError(err)
 	}
 	return res, nil
 }
@@ -111,7 +121,7 @@ func HTTPStatus(err error) int {
 		return 404
 	case "ALREADY_EXISTS":
 		return 409
-	case "PLUGIN_MISSING":
+	case "PLUGIN_MISSING", "SSH_SHELL_REQUIRED":
 		return 422
 	case "TIMEOUT":
 		return 504

@@ -19,14 +19,15 @@ const (
 )
 
 type Spec struct {
-	Name      string
-	Mode      Mode
-	Mutating  bool
-	Timeout   time.Duration
-	MaxBuffer int
-	Binary    Binary
-	Build     func(map[string]any) ([]string, error)
-	Describe  func(map[string]any) map[string]any
+	Name       string
+	Mode       Mode
+	Mutating   bool
+	Privileged bool
+	Timeout    time.Duration
+	MaxBuffer  int
+	Binary     Binary
+	Build      func(map[string]any) ([]string, error)
+	Describe   func(map[string]any) map[string]any
 }
 type BuiltOperation struct {
 	Spec   Spec
@@ -38,6 +39,15 @@ type BuiltOperation struct {
 const MiB = 1024 * 1024
 
 var datastorePluginRepos = map[string]string{"postgres": "https://github.com/dokku/dokku-postgres.git", "redis": "https://github.com/dokku/dokku-redis.git", "mysql": "https://github.com/dokku/dokku-mysql.git", "mariadb": "https://github.com/dokku/dokku-mariadb.git"}
+
+const letsencryptRepo = "https://github.com/dokku/dokku-letsencrypt.git"
+
+func installPluginArg(a map[string]any) (map[string]any, error) {
+	if a["plugin"] == "letsencrypt" {
+		return map[string]any{"plugin": "letsencrypt"}, nil
+	}
+	return pluginArg(a)
+}
 
 func noArgs(a map[string]any) (map[string]any, error) {
 	if len(a) != 0 {
@@ -378,10 +388,21 @@ func init() {
 	add("version", ModeUnary, false, 10*s, MiB, "", noArgs, func(a map[string]any) []string { return []string{"version"} })
 	add("report", ModeUnary, false, 60*s, 4*MiB, "", noArgs, func(a map[string]any) []string { return []string{"report"} })
 	add("plugin.list", ModeUnary, false, 20*s, MiB, "", noArgs, func(a map[string]any) []string { return []string{"plugin:list"} })
-	add("plugin.install", ModeStream, true, 15*m, 0, "", pluginArg, func(a map[string]any) []string {
+	add("plugin.install", ModeStream, true, 15*m, 0, "", installPluginArg, func(a map[string]any) []string {
 		p := ss(a["plugin"])
-		return []string{"plugin:install", datastorePluginRepos[p], p}
+		repository := datastorePluginRepos[p]
+		if p == "letsencrypt" {
+			repository = letsencryptRepo
+		}
+		return []string{"plugin:install", repository, "--name", p}
 	})
+	add("plugin.enable", ModeUnary, true, 60*s, MiB, "", installPluginArg, func(a map[string]any) []string { return []string{"plugin:enable", ss(a["plugin"])} })
+	add("letsencrypt.renewal.add", ModeUnary, true, 60*s, MiB, "", noArgs, func(map[string]any) []string { return []string{"letsencrypt:cron-job", "--add"} })
+	for _, op := range []string{"plugin.install", "plugin.enable", "letsencrypt.renewal.add"} {
+		spec := Operations[op]
+		spec.Privileged = true
+		Operations[op] = spec
+	}
 	add("apps.list", ModeUnary, false, 20*s, MiB, "", noArgs, func(a map[string]any) []string { return []string{"apps:list"} })
 	add("apps.exists", ModeUnary, false, 20*s, MiB, "", appArg, func(a map[string]any) []string { return []string{"apps:exists", ss(a["app"])} })
 	add("apps.create", ModeStream, true, 2*m, 0, "", appArg, func(a map[string]any) []string { return []string{"apps:create", ss(a["app"])} })
@@ -482,15 +503,6 @@ func init() {
 		return []string{ss(a["plugin"]) + ":destroy", ss(a["name"]), "--force"}
 	})
 	add("service.info", ModeUnary, false, 30*s, MiB, "", serviceArg, func(a map[string]any) []string { return []string{ss(a["plugin"]) + ":info", ss(a["name"])} })
-	add("service.logs", ModeUnary, false, 30*s, 8*MiB, "", func(a map[string]any) (map[string]any, error) {
-		o, e := serviceArg(a)
-		if e != nil {
-			return nil, e
-		}
-		return linesArg(a, o)
-	}, func(a map[string]any) []string {
-		return []string{ss(a["plugin"]) + ":logs", ss(a["name"]), "-n", fmt.Sprint(ii(a["lines"]))}
-	})
 	for _, op := range []string{"service.link", "service.unlink"} {
 		cmd := strings.TrimPrefix(op, "service.")
 		add(op, ModeUnary, true, 10*m, 2*MiB, "", pluginAppName, func(c string) func(map[string]any) []string {

@@ -42,7 +42,10 @@ func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, 
 		if err != nil {
 			return ExecResult{}, err
 		}
-		return ExecResult(e.SSH.Run(ctx, meta.ServerID, transportTarget(target), BuildRemoteCommand(remoteBinary(target, built.Binary), built.Argv), built.Spec.Timeout, built.Spec.MaxBuffer)), nil
+		result, err := e.SSH.RunPrepared(ctx, meta.ServerID, transportTarget(target), func(mode sshtransport.CommandMode) (string, error) {
+			return remoteOperationCommand(target, mode, built)
+		}, built.Spec.Timeout, built.Spec.MaxBuffer)
+		return ExecResult(result), err
 	}
 	if e.fixtures != nil {
 		return e.fixtures.Run(op, built.Args), nil
@@ -50,7 +53,7 @@ func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, 
 	if e.Config.ExecutorSocket != "" {
 		return e.socketCall(ctx, op, built.Args, built.Spec.Timeout, built.Spec.MaxBuffer, meta)
 	}
-	return e.runner.RunContext(ctx, RunSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, MaxBuffer: built.Spec.MaxBuffer, Binary: built.Binary}), nil
+	return e.runner.RunContext(ctx, RunSpec{Privileged: built.Spec.Privileged, Argv: built.Argv, Timeout: built.Spec.Timeout, MaxBuffer: built.Spec.MaxBuffer, Binary: built.Binary}), nil
 }
 func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, meta RequestMeta) (StreamHandle, error) {
 	built, err := BuildOperation(op, args)
@@ -67,7 +70,16 @@ func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, 
 		if err != nil {
 			return nil, err
 		}
-		return e.SSH.Stream(meta.ServerID, transportTarget(target), BuildRemoteCommand(remoteBinary(target, built.Binary), built.Argv), built.Spec.Timeout, transportHandlers(h), !built.Spec.Mutating), nil
+		mode, err := e.SSH.CommandMode(ctx, meta.ServerID, transportTarget(target))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := remoteOperationCommand(target, mode, built); err != nil {
+			return nil, err
+		}
+		return e.SSH.StreamPrepared(meta.ServerID, transportTarget(target), func(mode sshtransport.CommandMode) (string, error) {
+			return remoteOperationCommand(target, mode, built)
+		}, built.Spec.Timeout, transportHandlers(h), !built.Spec.Mutating), nil
 	}
 	if e.fixtures != nil {
 		return e.fixtures.Stream(op, built.Args, h), nil
@@ -75,13 +87,13 @@ func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, 
 	if e.Config.ExecutorSocket != "" {
 		return e.socketStream(op, built.Args, built.Spec.Timeout, h, meta), nil
 	}
-	return e.runner.Stream(StreamSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, Binary: built.Binary}, h), nil
+	return e.runner.Stream(StreamSpec{Privileged: built.Spec.Privileged, Argv: built.Argv, Timeout: built.Spec.Timeout, Binary: built.Binary}, h), nil
 }
 func (e *Executor) socketCall(ctx context.Context, op string, args map[string]any, timeout time.Duration, max int, meta RequestMeta) (ExecResult, error) {
 	d := net.Dialer{}
 	conn, err := d.DialContext(ctx, "unix", e.Config.ExecutorSocket)
 	if err != nil {
-		return ExecResult{}, err
+		return ExecResult{}, e.socketConnectError(err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -115,6 +127,10 @@ func (e *Executor) socketCall(ctx context.Context, op string, args map[string]an
 		return ExecResult{}, err
 	}
 	return ExecResult{}, fmt.Errorf("executor disconnected before returning a result")
+}
+
+func (e *Executor) socketConnectError(err error) error {
+	return fmt.Errorf("Cannot connect to the configured panel executor at %q; check that the panel executor service is running and its Unix socket is accessible: %w", e.Config.ExecutorSocket, err)
 }
 
 // Mode is the single source of truth for execution and displayed transport.
@@ -155,7 +171,7 @@ func (e *Executor) socketStream(op string, args map[string]any, timeout time.Dur
 		}()
 		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", e.Config.ExecutorSocket)
 		if err != nil {
-			end.Error = err.Error()
+			end.Error = e.socketConnectError(err).Error()
 			return
 		}
 		defer conn.Close()
@@ -203,6 +219,7 @@ type SSHTarget struct {
 	Username   string
 	Password   string `json:"-"`
 	PrivateKey string `json:"-"`
+	Passphrase string `json:"-"`
 	DokkuBin   string
 }
 
@@ -214,5 +231,11 @@ func (e *Executor) RunProbe(ctx context.Context, serverID string, command string
 	if err != nil {
 		return ExecResult{}, err
 	}
-	return ExecResult(e.SSH.Run(ctx, serverID, transportTarget(target), command, timeout, maxBuffer)), nil
+	result, err := e.SSH.RunPrepared(ctx, serverID, transportTarget(target), func(mode sshtransport.CommandMode) (string, error) {
+		if mode != sshtransport.ShellMode {
+			return "", shellRequired()
+		}
+		return command, nil
+	}, timeout, maxBuffer)
+	return ExecResult(result), err
 }

@@ -1,4 +1,9 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import OperationProgress from '#lib/components/shared/OperationProgress.svelte';
+	import type { OperationJobSnapshot } from '#lib/api/types.ts';
 	import EmptyState from '#lib/components/shared/EmptyState.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import CopyButton from '#lib/components/shared/CopyButton.svelte';
@@ -16,11 +21,65 @@
 
 	const app = $derived(data.app);
 	const ssl = $derived(app?.ssl);
-	const hasPlugin = $derived(data.server.capabilities.letsencrypt);
+	const hasPlugin = $derived(data.server.capabilities.letsencrypt === true);
+	const installedPlugin = $derived(
+		data.server.plugins.find((plugin) => plugin.name === 'letsencrypt')
+	);
+	const statusKnown = $derived(typeof app?.sslEnabled === 'boolean' && ssl != null);
+	const canSetup = $derived(
+		data.server.connected === true && data.server.sshCommandMode !== 'dokku'
+	);
+	const jobId = $derived(data.jobServerId === data.activeServer.id ? data.jobId : null);
+	let jobSnapshot = $state<OperationJobSnapshot | null>(null);
+	let startingSetup = $state(false);
+	let setupError = $state<string | null>(null);
+	const setupBusy = $derived(
+		startingSetup ||
+			(!!jobId &&
+				((!jobSnapshot && !setupError) ||
+					jobSnapshot?.status === 'queued' ||
+					jobSnapshot?.status === 'running'))
+	);
+	$effect(() => {
+		const id = jobId;
+		untrack(() => {
+			if (jobSnapshot?.id !== id) jobSnapshot = null;
+			setupError = null;
+		});
+	});
+	async function installPlugin() {
+		if (setupBusy || !canSetup) return;
+		const serverId = data.activeServer.id;
+		startingSetup = true;
+		setupError = null;
+		try {
+			const result = await submitAction<{ jobId?: string }>(
+				'/api/plugins/letsencrypt/install',
+				{},
+				{ refresh: false }
+			);
+			if (data.activeServer.id !== serverId) return;
+			if (!result.ok || !result.data?.jobId) {
+				setupError = result.message || 'Could not start plugin setup.';
+				return;
+			}
+			const url = new URL(page.url.href);
+			url.searchParams.set('job', result.data.jobId);
+			url.searchParams.set('jobServer', serverId);
+			await goto(url, { replaceState: true });
+		} finally {
+			startingSetup = false;
+		}
+	}
 	const noDomains = $derived((app?.domains.length ?? 0) === 0);
 
 	const INSTALL =
-		'sudo dokku plugin:install https://github.com/dokku/dokku-letsencrypt.git letsencrypt';
+		'sudo dokku plugin:install https://github.com/dokku/dokku-letsencrypt.git --name letsencrypt\nsudo dokku letsencrypt:cron-job --add';
+	const setupCommand = $derived(
+		installedPlugin && !hasPlugin
+			? 'sudo dokku plugin:enable letsencrypt\nsudo dokku letsencrypt:cron-job --add'
+			: INSTALL
+	);
 	const EMAIL = 'dokku letsencrypt:set --global email you@example.com';
 
 	let enabling = $state(false);
@@ -33,7 +92,7 @@
 
 <svelte:head><title>TLS · {data.name} · Dokku Control Panel</title></svelte:head>
 
-{#if app && ssl}
+{#if app}
 	<div class="grid gap-6 xl:grid-cols-3">
 		<div class="space-y-6 xl:col-span-2">
 			{#if !data.server.connected}
@@ -45,24 +104,62 @@
 					>
 				</Alert.Root>
 			{:else if !hasPlugin}
-				<Alert.Root variant="destructive" class="border-warning/30 bg-warning/10 text-warning">
+				<Alert.Root class="border-warning/30 bg-warning/10 text-warning">
 					<TriangleAlertIcon />
-					<Alert.Title>Let's Encrypt plugin not installed</Alert.Title>
+					<Alert.Title
+						>{installedPlugin
+							? "Let's Encrypt plugin disabled"
+							: "Let's Encrypt plugin not installed"}</Alert.Title
+					>
 					<Alert.Description class="space-y-3 text-muted-foreground">
 						<p>
 							Automatic certificates need the <code class="font-mono text-foreground"
 								>dokku-letsencrypt</code
-							> plugin. Install it on the server, then reload this page:
+							> plugin. Setup installs or enables it on the selected server and configures automatic renewal.
+							Request a certificate separately when the app is ready.
 						</p>
+						<Button onclick={installPlugin} disabled={!canSetup || setupBusy}>
+							{setupBusy
+								? 'Setting up…'
+								: installedPlugin
+									? "Enable Let's Encrypt plugin"
+									: "Install Let's Encrypt"}
+						</Button>
+						{#if !canSetup}<p>
+								Plugin setup requires a shell SSH connection with root access or passwordless sudo.
+								Select a suitable connection or run the commands manually.
+							</p>{/if}
 						<div class="flex items-center gap-2 rounded-lg border bg-background/60 py-1 pr-1 pl-3">
 							<code
-								class="min-w-0 flex-1 overflow-x-auto font-mono text-xs whitespace-nowrap text-foreground"
-								>{INSTALL}</code
+								class="min-w-0 flex-1 overflow-x-auto font-mono text-xs whitespace-pre text-foreground"
+								>{setupCommand}</code
 							>
-							<CopyButton value={INSTALL} label="Copy install command" />
+							<CopyButton value={setupCommand} label="Copy install command" />
 						</div>
 					</Alert.Description>
 				</Alert.Root>
+			{/if}
+
+			{#if setupError}<p class="text-sm text-destructive" role="alert">{setupError}</p>{/if}
+			{#if jobId}
+				<OperationProgress
+					{jobId}
+					skipRedirect
+					onSnapshot={(job) => {
+						jobSnapshot = job;
+						setupError = null;
+					}}
+					onError={(message) => (setupError = message)}
+				/>
+				{#if jobSnapshot?.status === 'error' || setupError}
+					<p class="text-xs text-muted-foreground">
+						Setup requires root access or passwordless sudo. A retry skips installation if the
+						plugin is already present.
+					</p>
+					<Button onclick={installPlugin} disabled={!canSetup || setupBusy}
+						>Retry plugin setup</Button
+					>
+				{/if}
 			{/if}
 
 			<Card.Root class="gap-0 py-0">
@@ -72,14 +169,14 @@
 							<ShieldCheckIcon class="size-4 text-muted-foreground" /> TLS certificate
 						</Card.Title>
 						<Card.Description class="text-xs"
-							>HTTPS for this app's domains via Let's Encrypt.</Card.Description
+							>Certificate configuration for this app's domains.</Card.Description
 						>
 					</div>
-					<StatusBadge status={ssl.enabled ? 'enabled' : 'disabled'} />
+					<StatusBadge status={!statusKnown ? 'unknown' : ssl?.enabled ? 'enabled' : 'disabled'} />
 				</Card.Header>
 
 				<Card.Content class="space-y-5 py-5">
-					{#if ssl.enabled}
+					{#if ssl?.enabled}
 						<dl class="grid gap-x-6 gap-y-4 text-xs sm:grid-cols-2">
 							<div>
 								<dt class="text-muted-foreground">Issuer</dt>
@@ -120,18 +217,27 @@
 						<div class="flex justify-end border-t pt-4">
 							<Button
 								variant="destructive"
-								disabled={!hasPlugin}
+								disabled={!hasPlugin || !data.server.connected || setupBusy}
 								onclick={() => (disableOpen = true)}
 							>
 								Disable TLS
 							</Button>
 						</div>
+					{:else if !statusKnown}
+						<EmptyState
+							bare
+							title="TLS status unknown"
+							description="The certificate report is unavailable. Refresh to check the app's TLS status."
+						/>
 					{:else}
 						<div class="space-y-3 text-xs/relaxed text-muted-foreground">
 							<p>
 								TLS is <strong class="text-foreground">not enabled</strong>. Dokku will request a
-								certificate for every domain on this app and renew it automatically.
+								certificate for the domains on this app when you enable Let’s Encrypt.
 							</p>
+							{#if !app.deployed}<p class="text-warning">
+									Deploy this app before requesting a certificate.
+								</p>{/if}
 							{#if noDomains}
 								<p class="text-warning">Add at least one domain before enabling TLS.</p>
 							{/if}
@@ -145,7 +251,15 @@
 								onDone: () => (enabling = false)
 							}}
 						>
-							<Button type="submit" disabled={!hasPlugin || noDomains || enabling}>
+							<Button
+								type="submit"
+								disabled={!hasPlugin ||
+									!data.server.connected ||
+									!app.deployed ||
+									noDomains ||
+									enabling ||
+									setupBusy}
+							>
 								<LockIcon />
 								{enabling ? 'Requesting certificate…' : "Enable Let's Encrypt"}
 							</Button>

@@ -60,6 +60,16 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	// Existing databases predate optional encrypted SSH key passphrases.
+	var hasPassphrase int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('servers') WHERE name = 'passphrase_cipher'`).Scan(&hasPassphrase); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	if hasPassphrase == 0 {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE servers ADD COLUMN passphrase_cipher text`); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -162,6 +172,7 @@ var schemaStatements = []string{
   username text NOT NULL,
   auth_type text NOT NULL,
   secret_cipher text NOT NULL,
+  passphrase_cipher text,
   dokku_bin text NOT NULL DEFAULT '/usr/bin/dokku',
   created_by text,
   created_at integer NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),

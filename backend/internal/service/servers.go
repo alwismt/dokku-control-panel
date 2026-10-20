@@ -10,6 +10,7 @@ import (
 	"github.com/alwismt/dokku-control-panel/backend/internal/repo"
 	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
+	sshtransport "github.com/alwismt/dokku-control-panel/backend/internal/ssh"
 )
 
 type Servers struct {
@@ -23,8 +24,8 @@ func (s *Servers) List(ctx context.Context) ([]model.ManagedServer, error) {
 }
 
 type CreateServerInput struct {
-	Name, Host, Username, AuthType, Secret, DokkuBin string
-	Port                                             int
+	Name, Host, Username, AuthType, Secret, Passphrase, DokkuBin string
+	Port                                                         int
 }
 
 func (s *Servers) Create(ctx context.Context, in CreateServerInput, actor *model.Actor) (*model.ManagedServer, error) {
@@ -40,13 +41,26 @@ func (s *Servers) Create(ctx context.Context, in CreateServerInput, actor *model
 	if in.AuthType != "password" && in.AuthType != "privateKey" {
 		return nil, &security.HTTPError{Status: 400, Message: "Invalid auth type"}
 	}
+	var passphraseCipher *string
+	if in.AuthType == "privateKey" {
+		if _, err := sshtransport.ParsePrivateKey(in.Secret, in.Passphrase); err != nil {
+			return nil, &security.HTTPError{Status: 400, Message: err.Error()}
+		}
+		if in.Passphrase != "" {
+			encrypted, err := security.EncryptSecret(in.Passphrase, s.secret)
+			if err != nil {
+				return nil, err
+			}
+			passphraseCipher = &encrypted
+		}
+	}
 	cipher, err := security.EncryptSecret(in.Secret, s.secret)
 	if err != nil {
 		return nil, err
 	}
 	id := security.NewID()
 	now := time.Now().UnixMilli()
-	err = s.repository.Insert(ctx, model.ManagedServer{ID: id, Name: in.Name, Host: in.Host, Port: in.Port, Username: in.Username, AuthType: in.AuthType, DokkuBin: in.DokkuBin}, cipher, actorID(actor), now)
+	err = s.repository.Insert(ctx, model.ManagedServer{ID: id, Name: in.Name, Host: in.Host, Port: in.Port, Username: in.Username, AuthType: in.AuthType, DokkuBin: in.DokkuBin}, cipher, passphraseCipher, actorID(actor), now)
 	if err != nil {
 		return nil, err
 	}
@@ -81,19 +95,22 @@ func (s *Servers) ResolveID(ctx context.Context, candidate string) (string, erro
 	return id, nil
 }
 
-func (s *Servers) Credentials(ctx context.Context, id string) (host string, port int, user, authType, secret, dokkuBin string, err error) {
-	var cipher string
-	host, port, user, authType, cipher, dokkuBin, err = s.repository.EncryptedCredentials(ctx, id)
+func (s *Servers) Credentials(ctx context.Context, id string) (host string, port int, user, authType, secret, passphrase, dokkuBin string, err error) {
+	var cipher, passphraseCipher string
+	host, port, user, authType, cipher, passphraseCipher, dokkuBin, err = s.repository.EncryptedCredentials(ctx, id)
 	if err != nil {
 		return
 	}
 	secret, err = security.DecryptSecret(cipher, s.secret)
+	if err == nil && passphraseCipher != "" {
+		passphrase, err = security.DecryptSecret(passphraseCipher, s.secret)
+	}
 	return
 }
 
 // SSHTarget resolves only saved server records; credentials never enter API responses.
 func (s *Servers) SSHTarget(ctx context.Context, id string) (executor.SSHTarget, error) {
-	host, port, user, authType, secret, bin, err := s.Credentials(ctx, id)
+	host, port, user, authType, secret, passphrase, bin, err := s.Credentials(ctx, id)
 	if err != nil {
 		return executor.SSHTarget{}, fmt.Errorf("Could not load SSH credentials for selected server")
 	}
@@ -101,6 +118,7 @@ func (s *Servers) SSHTarget(ctx context.Context, id string) (executor.SSHTarget,
 	switch authType {
 	case "privateKey":
 		target.PrivateKey = secret
+		target.Passphrase = passphrase
 	case "password":
 		target.Password = secret
 	default:

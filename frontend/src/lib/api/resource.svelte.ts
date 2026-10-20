@@ -79,6 +79,7 @@ export const invalidateAll = () => refreshResources();
 export const invalidate = (tag: string) => refreshResources(tag);
 export const checkingServer: ServerStatus = {
 	connected: null,
+	sshCommandMode: null,
 	fixtures: false,
 	dokkuVersion: null,
 	error: null,

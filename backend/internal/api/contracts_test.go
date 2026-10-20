@@ -62,6 +62,7 @@ func TestProtectedRouteContracts(t *testing.T) {
 		"POST /api/services/{type}/{name}/stop",
 		"POST /api/services/{type}/{name}/restart",
 		"GET /api/services/{type}/{name}/logs",
+		"GET /api/services/{type}/{name}/logs/stream",
 		"GET /api/services/{type}/{name}/activity",
 		"GET /api/servers",
 		"POST /api/servers",
@@ -71,6 +72,7 @@ func TestProtectedRouteContracts(t *testing.T) {
 		"POST /api/docker/refresh",
 		"GET /api/users",
 		"GET /api/operations/jobs/{id}",
+		"POST /api/plugins/letsencrypt/install",
 		"GET /api/containers/logs/{id}",
 	}
 	for _, setup := range []bool{false, true} {

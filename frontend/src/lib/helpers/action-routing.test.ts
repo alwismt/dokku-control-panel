@@ -2,6 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { resolveAction } from './action-routing.ts';
 
 describe('Go action routing', () => {
+	it('sends a numeric SSH port and preserves private key and passphrase text', () => {
+		const secret = '-----BEGIN OPENSSH PRIVATE KEY-----\nkey\n-----END OPENSSH PRIVATE KEY-----';
+		const passphrase = '  secret\t ';
+		expect(
+			resolveAction('/servers?/create', {
+				authType: 'privateKey',
+				port: '3022',
+				secret,
+				passphrase
+			})
+		).toEqual({
+			path: '/api/servers',
+			method: 'POST',
+			body: { authType: 'privateKey', port: 3022, secret, passphrase }
+		});
+	});
 	it('resolves actions from detail tabs against the current page', () => {
 		expect(resolveAction('?/link', { app: 'web' }, '/services/postgres/main/settings')).toEqual({
 			path: '/api/services/postgres/main/link',

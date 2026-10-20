@@ -65,6 +65,7 @@ export function resolveAction(
 			};
 		}
 		if (action === 'create') {
+			if (fields.port !== undefined) body.port = Number(fields.port);
 			return { path: '/api/servers', method: 'POST', body };
 		}
 	}

@@ -211,9 +211,9 @@
 			<SummaryCard
 				label="System resources"
 				icon={CpuIcon}
-				tone="red"
+				tone={!res.ok && res.code === 'SSH_SHELL_REQUIRED' ? 'sky' : 'red'}
 				value="—"
-				hint="Metrics unavailable"
+				hint={!res.ok && res.code === 'SSH_SHELL_REQUIRED' ? res.error : 'Metrics unavailable'}
 			/>
 		{/if}
 	{/await}

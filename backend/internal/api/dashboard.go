@@ -11,6 +11,7 @@ import (
 	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
 	"github.com/alwismt/dokku-control-panel/backend/internal/service"
+	sshtransport "github.com/alwismt/dokku-control-panel/backend/internal/ssh"
 )
 
 func (s *Server) layout(w http.ResponseWriter, r *http.Request, sess *model.Session) {
@@ -32,13 +33,25 @@ func (s *Server) serverStatus(w http.ResponseWriter, r *http.Request, sess *mode
 	activeID := serverctx.ServerID(r.Context())
 	server := map[string]any{
 		"connected": false, "fixtures": s.Executor.Mode(activeID) == "fixtures", "dokkuVersion": nil,
-		"capabilities": map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false},
+		"capabilities": map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false, "hostShell": false},
 		"plugins":      []any{}, "error": nil,
+		"sshCommandMode": nil,
 	}
 	meta := dokku.RequestMeta{Actor: actor.Email, ServerID: activeID}
 	if out, err := dokku.RunOp(r.Context(), executor.Adapt(s.Executor), "version", map[string]any{}, meta); err == nil {
 		ver := dokku.ParseVersion(out)
-		caps := map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false}
+		caps := map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false, "hostShell": true}
+		var commandMode any
+		if s.Executor.Mode(activeID) == "ssh" {
+			mode, err := s.Executor.SSHCommandMode(r.Context(), activeID)
+			if err != nil {
+				server["error"] = security.SafeErrorMessage(err, "Could not detect SSH command access")
+				httpx.WriteJSON(w, http.StatusOK, server)
+				return
+			}
+			commandMode = mode
+			caps["hostShell"] = mode == sshtransport.ShellMode
+		}
 		plugins := []map[string]any{}
 		if pout, err := dokku.RunOp(r.Context(), executor.Adapt(s.Executor), "plugin.list", map[string]any{}, meta); err == nil {
 			for _, p := range dokku.ParsePluginList(pout) {
@@ -53,7 +66,7 @@ func (s *Server) serverStatus(w http.ResponseWriter, r *http.Request, sess *mode
 				}
 			}
 		}
-		server = map[string]any{"connected": true, "fixtures": s.Executor.Mode(activeID) == "fixtures", "dokkuVersion": ver, "capabilities": caps, "plugins": plugins, "error": nil}
+		server = map[string]any{"connected": true, "fixtures": s.Executor.Mode(activeID) == "fixtures", "dokkuVersion": ver, "capabilities": caps, "plugins": plugins, "error": nil, "sshCommandMode": commandMode}
 	} else {
 		server["error"] = security.SafeErrorMessage(err, "Could not query the Dokku server")
 	}

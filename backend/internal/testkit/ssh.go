@@ -1,9 +1,11 @@
 package testkit
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -12,6 +14,20 @@ import (
 )
 
 func SSHServer(t *testing.T, run func(string, ssh.Channel), connected ...func()) int {
+	return sshServer(t, run, nil, true, connected...)
+}
+
+// RawSSHServer leaves detection probes to the handler, for restricted/failed endpoints.
+func RawSSHServer(t *testing.T, run func(string, ssh.Channel), connected ...func()) int {
+	return sshServer(t, run, nil, false, connected...)
+}
+
+// SSHServerWithPublicKey authenticates only the supplied public key (or the test password).
+func SSHServerWithPublicKey(t *testing.T, key ssh.PublicKey, run func(string, ssh.Channel), connected ...func()) int {
+	return sshServer(t, run, key, true, connected...)
+}
+
+func sshServer(t *testing.T, run func(string, ssh.Channel), publicKey ssh.PublicKey, shell bool, connected ...func()) int {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -27,6 +43,14 @@ func SSHServer(t *testing.T, run func(string, ssh.Channel), connected ...func())
 		}
 		return nil, nil
 	}}
+	if publicKey != nil {
+		cfg.PublicKeyCallback = func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if !bytes.Equal(key.Marshal(), publicKey.Marshal()) {
+				return nil, fmt.Errorf("bad public key")
+			}
+			return nil, nil
+		}
+	}
 	cfg.AddHostKey(signer)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -68,6 +92,13 @@ func SSHServer(t *testing.T, run func(string, ssh.Channel), connected ...func())
 							var payload struct{ Command string }
 							ssh.Unmarshal(req.Payload, &payload)
 							req.Reply(true, nil)
+							// Normal simulator endpoints provide a shell. Keep detection out of
+							// application command handlers and their operation-count assertions.
+							if shell && payload.Command == "/bin/sh -c 'printf %s dokku-control-panel-shell-probe'" {
+								io.WriteString(c, "dokku-control-panel-shell-probe")
+								SSHExit(c, 0)
+								return
+							}
 							run(payload.Command, c)
 							return
 						}

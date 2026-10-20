@@ -30,8 +30,8 @@ func (s *Server) listServers(w http.ResponseWriter, r *http.Request, sess *model
 
 func (s *Server) createServer(w http.ResponseWriter, r *http.Request, sess *model.Session) {
 	var body struct {
-		Name, Host, Username, AuthType, DokkuBin, Secret, Password, PrivateKey string
-		Port                                                                   int
+		Name, Host, Username, AuthType, DokkuBin, Secret, Password, PrivateKey, Passphrase string
+		Port                                                                               int
 	}
 	if !httpx.Decode(w, r, &body) {
 		return
@@ -46,7 +46,7 @@ func (s *Server) createServer(w http.ResponseWriter, r *http.Request, sess *mode
 	}
 	m, err := s.Servers.Create(r.Context(), service.CreateServerInput{
 		Name: body.Name, Host: body.Host, Username: body.Username, AuthType: body.AuthType,
-		Secret: secret, DokkuBin: body.DokkuBin, Port: body.Port,
+		Secret: secret, Passphrase: body.Passphrase, DokkuBin: body.DokkuBin, Port: body.Port,
 	}, s.actor(sess))
 	if err != nil {
 		httpx.WriteError(w, r, err)

@@ -270,16 +270,16 @@ func TestSocketPathSafety(t *testing.T) {
 }
 func TestAllOperationsValidatedAndAuditSafe(t *testing.T) {
 	samples := map[string]map[string]any{}
-	for _, op := range []string{"version", "report", "plugin.list", "apps.list", "ps.report", "domains.report", "certs.report", "letsencrypt.list", "docker.version", "docker.ps", "docker.stats", "host.ss"} {
+	for _, op := range []string{"version", "report", "plugin.list", "letsencrypt.renewal.add", "apps.list", "ps.report", "domains.report", "certs.report", "letsencrypt.list", "docker.version", "docker.ps", "docker.stats", "host.ss"} {
 		samples[op] = map[string]any{}
 	}
 	for _, op := range []string{"apps.exists", "apps.create", "apps.destroy", "ps.scale.show", "ps.restart", "ps.stop", "ps.start", "ps.rebuild", "config.show", "logs.tail", "logs.follow", "letsencrypt.enable", "letsencrypt.disable", "nginx.show-config"} {
 		samples[op] = map[string]any{"app": "web"}
 	}
-	for _, op := range []string{"plugin.install", "service.list"} {
+	for _, op := range []string{"plugin.install", "plugin.enable", "service.list"} {
 		samples[op] = map[string]any{"plugin": "redis"}
 	}
-	for _, op := range []string{"service.create", "service.destroy", "service.info", "service.logs"} {
+	for _, op := range []string{"service.create", "service.destroy", "service.info"} {
 		samples[op] = map[string]any{"plugin": "redis", "name": "cache"}
 	}
 	for _, op := range []string{"service.link", "service.unlink"} {

@@ -333,7 +333,7 @@ func (s *SocketServer) handle(parent context.Context, conn net.Conn) {
 	// A client disconnect (or a second request) cancels its work. No request may supply argv.
 	go func() { _, _ = reader.ReadByte(); cancel() }()
 	if built.Spec.Mode == ModeUnary {
-		result := s.runner.RunContext(ctx, RunSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, MaxBuffer: built.Spec.MaxBuffer, Binary: built.Binary})
+		result := s.runner.RunContext(ctx, RunSpec{Privileged: built.Spec.Privileged, Argv: built.Argv, Timeout: built.Spec.Timeout, MaxBuffer: built.Spec.MaxBuffer, Binary: built.Binary})
 		send(map[string]any{"requestId": id, "type": "result", "result": result})
 		outcome := "failed"
 		if result.Ok {
@@ -346,7 +346,7 @@ func (s *SocketServer) handle(parent context.Context, conn net.Conn) {
 		return
 	}
 	ended := make(chan StreamEnd, 1)
-	handle := s.runner.Stream(StreamSpec{Argv: built.Argv, Timeout: built.Spec.Timeout, Binary: built.Binary}, StreamHandlers{
+	handle := s.runner.Stream(StreamSpec{Privileged: built.Spec.Privileged, Argv: built.Argv, Timeout: built.Spec.Timeout, Binary: built.Binary}, StreamHandlers{
 		OnData: func(chunk StreamChunk) {
 			send(map[string]any{"requestId": id, "type": "data", "stream": chunk.Stream, "data": chunk.Data})
 		},

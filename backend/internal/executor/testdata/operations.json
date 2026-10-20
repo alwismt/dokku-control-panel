@@ -409,23 +409,6 @@
     "maxBuffer": 1048576
   },
   {
-    "op": "service.logs",
-    "args": {
-      "plugin": "redis",
-      "name": "cache"
-    },
-    "argv": [
-      "redis:logs",
-      "cache",
-      "-n",
-      "100"
-    ],
-    "binary": "dokku",
-    "mode": "unary",
-    "timeoutMs": 30000,
-    "maxBuffer": 8388608
-  },
-  {
     "op": "service.link",
     "args": {
       "plugin": "redis",
@@ -517,6 +500,7 @@
     "argv": [
       "plugin:install",
       "https://github.com/dokku/dokku-postgres.git",
+      "--name",
       "postgres"
     ],
     "binary": "dokku",
@@ -639,5 +623,31 @@
     "mode": "unary",
     "timeoutMs": 15000,
     "maxBuffer": 4194304
+  },
+  {
+    "op": "plugin.enable",
+    "args": {
+      "plugin": "letsencrypt"
+    },
+    "argv": [
+      "plugin:enable",
+      "letsencrypt"
+    ],
+    "binary": "dokku",
+    "mode": "unary",
+    "timeoutMs": 60000,
+    "maxBuffer": 1048576
+  },
+  {
+    "op": "letsencrypt.renewal.add",
+    "args": {},
+    "argv": [
+      "letsencrypt:cron-job",
+      "--add"
+    ],
+    "binary": "dokku",
+    "mode": "unary",
+    "timeoutMs": 60000,
+    "maxBuffer": 1048576
   }
 ]

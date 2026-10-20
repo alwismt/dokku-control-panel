@@ -93,6 +93,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/services/{type}/{name}/stop", s.withAdmin(s.serviceAction("stop")))
 	mux.HandleFunc("POST /api/services/{type}/{name}/restart", s.withAdmin(s.serviceAction("restart")))
 	mux.HandleFunc("GET /api/services/{type}/{name}/logs", s.withAdmin(s.serviceLogs))
+	mux.HandleFunc("GET /api/services/{type}/{name}/logs/stream", s.withAdmin(s.serviceLogsSSE))
 	mux.HandleFunc("GET /api/services/{type}/{name}/activity", s.withAdmin(s.serviceActivity))
 
 	mux.HandleFunc("GET /api/servers", s.withAdmin(s.listServers))
@@ -104,6 +105,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/docker/refresh", s.withAdmin(s.dockerRefresh))
 	mux.HandleFunc("GET /api/users", s.withAdmin(s.users))
 	mux.HandleFunc("GET /api/operations/jobs/{id}", s.withAdmin(s.getJob))
+	mux.HandleFunc("POST /api/plugins/letsencrypt/install", s.withAdmin(s.installLetsEncrypt))
 	mux.HandleFunc("GET /api/containers/logs/{id}", s.withAdmin(s.containerLogsSSE))
 
 	// SPA / static assets

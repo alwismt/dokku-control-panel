@@ -23,6 +23,7 @@ export interface Application {
 	} | null;
 }
 export interface ServiceInfo {
+	details?: Record<string, string>;
 	plugin: string;
 	name: string;
 	status: string | null;
@@ -97,7 +98,7 @@ export interface ServersResponse {
 export interface OperationJobSnapshot {
 	id: string;
 	serverId: string;
-	kind: 'app.create' | 'app.destroy' | 'service.provision' | 'service.destroy';
+	kind: 'app.create' | 'app.destroy' | 'service.provision' | 'service.destroy' | 'plugin.install';
 	plugin: string | null;
 	resourceName: string;
 	status: 'queued' | 'running' | 'success' | 'error';
@@ -136,7 +137,7 @@ export interface ServiceDetailResponse {
 	plugin: string;
 	name: string;
 	isHost: boolean;
-	service: (ServiceInfo & { details?: Record<string, string> }) | null;
+	service: ServiceInfo | null;
 	host: HostServiceView | null;
 	loadError: string | null;
 	pluginMissing: boolean;
@@ -144,6 +145,7 @@ export interface ServiceDetailResponse {
 
 export interface ServerStatus {
 	connected: boolean | null;
+	sshCommandMode: 'shell' | 'dokku' | null;
 	fixtures: boolean;
 	dokkuVersion: string | null;
 	error: string | null;

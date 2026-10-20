@@ -6,6 +6,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { toastEnhance } from '#lib/helpers/actions.ts';
+	import { MAX_KEY_BYTES, validatePrivateKey } from '#lib/helpers/private-key.ts';
 	import { CircleCheckIcon, FolderOpenIcon, KeyRoundIcon, PlusIcon, XIcon } from '#lib/icons.ts';
 
 	interface Props {
@@ -14,21 +15,21 @@
 
 	let { open = $bindable(false) }: Props = $props();
 
-	const MAX_KEY_BYTES = 64 * 1024;
-	const PEM_RE = /BEGIN [\w ]*PRIVATE KEY/;
-
 	let name = $state('');
 	let host = $state('');
 	let port = $state('22');
 	let username = $state('dokku');
 	let authType = $state<'password' | 'privateKey'>('password');
 	let secret = $state('');
+	let passphrase = $state('');
 	let dokkuBin = $state('/usr/bin/dokku');
 	let submitting = $state(false);
 	let serverError = $state<string | null>(null);
 	let keyFileName = $state<string | null>(null);
 	let keyError = $state<string | null>(null);
 	let showPaste = $state(false);
+	let keyReading = $state(false);
+	let keyReadGeneration = 0;
 	let fileInput: HTMLInputElement | undefined = $state();
 
 	const authLabel = $derived(authType === 'password' ? 'Password' : 'Private key');
@@ -37,12 +38,17 @@
 			host.trim().length > 0 &&
 			username.trim().length > 0 &&
 			secret.trim().length > 0 &&
+			(authType === 'password' ||
+				(!keyReading && !keyError && validatePrivateKey(secret) === null)) &&
 			Number(port) >= 1 &&
 			Number(port) <= 65535
 	);
 
 	function clearKey() {
+		keyReadGeneration++;
+		keyReading = false;
 		secret = '';
+		passphrase = '';
 		keyFileName = null;
 		keyError = null;
 		showPaste = false;
@@ -50,22 +56,12 @@
 	}
 
 	function applyKeyText(text: string, fileName: string | null) {
-		const trimmed = text.trim();
-		if (!trimmed) {
-			keyError = 'The file is empty.';
-			return;
-		}
-		if (trimmed.length > MAX_KEY_BYTES) {
-			keyError = 'Private key file is too large (max 64 KiB).';
-			return;
-		}
-		if (!PEM_RE.test(trimmed)) {
-			keyError = 'File does not look like a PEM private key.';
-			return;
-		}
-		secret = trimmed;
+		passphrase = '';
+		keyError = validatePrivateKey(text);
+		// Keep invalid pasted text editable, but never treat a failed upload as loaded.
+		secret = keyError ? (fileName === null ? text : '') : text.trim();
+		if (keyError) return;
 		keyFileName = fileName;
-		keyError = null;
 		showPaste = false;
 	}
 
@@ -73,17 +69,24 @@
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
+		clearKey();
 		if (file.size > MAX_KEY_BYTES) {
 			keyError = 'Private key file is too large (max 64 KiB).';
 			input.value = '';
 			return;
 		}
+		const generation = keyReadGeneration;
+		keyReading = true;
 		const reader = new FileReader();
 		reader.onload = () => {
+			if (generation !== keyReadGeneration) return;
+			keyReading = false;
 			const text = typeof reader.result === 'string' ? reader.result : '';
 			applyKeyText(text, file.name);
 		};
 		reader.onerror = () => {
+			if (generation !== keyReadGeneration) return;
+			keyReading = false;
 			keyError = 'Could not read the key file.';
 			input.value = '';
 		};
@@ -97,20 +100,16 @@
 			port = '22';
 			username = 'dokku';
 			authType = 'password';
-			secret = '';
+			clearKey();
 			dokkuBin = '/usr/bin/dokku';
 			submitting = false;
 			serverError = null;
-			keyFileName = null;
-			keyError = null;
-			showPaste = false;
-			if (fileInput) fileInput.value = '';
 		}
 	});
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg">
+	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
 		<form
 			method="POST"
 			action="/servers?/create"
@@ -134,7 +133,8 @@
 				</Dialog.Title>
 				<Dialog.Description class="text-xs/relaxed text-muted-foreground">
 					Connect to a remote Dokku host over SSH. Credentials are encrypted at rest and never shown
-					again. The connection is probed with <code class="font-mono">dokku version</code> before saving.
+					again. Private keys are validated before saving. Shell and Dokku command access are
+					detected automatically when connecting.
 				</Dialog.Description>
 			</Dialog.Header>
 
@@ -207,23 +207,13 @@
 			<div class="grid gap-1.5">
 				<Label>Authentication</Label>
 				<input type="hidden" name="authType" value={authType} />
-				<Select.Root
-					type="single"
-					bind:value={authType}
-					onValueChange={() => {
-						secret = '';
-						keyFileName = null;
-						keyError = null;
-						showPaste = false;
-						if (fileInput) fileInput.value = '';
-					}}
-				>
+				<Select.Root type="single" bind:value={authType} onValueChange={clearKey}>
 					<Select.Trigger class="h-9 w-full" aria-label="Authentication method">
-						{authType === 'password' ? 'Password' : 'Private key (PEM)'}
+						{authLabel}
 					</Select.Trigger>
 					<Select.Content>
 						<Select.Item value="password">Password</Select.Item>
-						<Select.Item value="privateKey">Private key (PEM)</Select.Item>
+						<Select.Item value="privateKey">Private key</Select.Item>
 					</Select.Content>
 				</Select.Root>
 			</div>
@@ -248,12 +238,11 @@
 						bind:this={fileInput}
 						id="server-key-file"
 						type="file"
-						accept=".pem,.key,text/plain,application/x-pem-file,*"
 						class="sr-only"
 						onchange={onKeyFileChange}
 					/>
 
-					{#if secret && !showPaste}
+					{#if secret && !showPaste && !keyError}
 						<div
 							class="flex items-center gap-3 rounded-md border border-success/30 bg-success/10 px-3 py-2.5"
 						>
@@ -289,58 +278,68 @@
 									<FolderOpenIcon class="size-4" />
 									Choose private key file
 								</Button>
-								<p class="text-[0.6875rem] text-muted-foreground">
-									Accepts <code class="font-mono">.pem</code> /
-									<code class="font-mono">.key</code> files (max 64 KiB).
-								</p>
 								<button
 									type="button"
 									class="w-fit text-[0.6875rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-									onclick={() => (showPaste = true)}
+									onclick={() => {
+										clearKey();
+										showPaste = true;
+									}}
 								>
 									Paste key instead
 								</button>
 							{:else}
 								<Textarea
 									id="server-secret-paste"
-									bind:value={secret}
+									value={secret}
+									aria-label="Paste private key"
 									rows={4}
 									placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
 									class="[field-sizing:fixed] max-h-28 min-h-20 resize-none overflow-auto font-mono text-xs break-all"
-									oninput={() => {
+									oninput={(event) => {
 										keyFileName = null;
-										if (!secret.trim()) {
-											keyError = null;
-											return;
-										}
-										if (PEM_RE.test(secret)) {
-											keyError = null;
-											showPaste = false;
-										} else {
-											keyError = 'Paste does not look like a PEM private key.';
-										}
+										applyKeyText(event.currentTarget.value, null);
 									}}
 								/>
 								<button
 									type="button"
 									class="w-fit text-[0.6875rem] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-									onclick={() => {
-										showPaste = false;
-										secret = '';
-										keyError = null;
-									}}
+									onclick={clearKey}
 								>
 									Use file upload instead
 								</button>
 							{/if}
 						</div>
 					{/if}
+					<p class="text-[0.6875rem] text-muted-foreground">
+						Supports OpenSSH Ed25519 (<code class="font-mono">id_ed25519</code>, preferred), OpenSSH
+						RSA (<code class="font-mono">id_rsa</code>), PEM RSA (<code class="font-mono"
+							>server.pem</code
+						>), and OpenSSH ECDSA (<code class="font-mono">id_ecdsa</code>). Files may have any name
+						(max 64 KiB).
+					</p>
 
 					{#if keyError}
 						<p class="text-[0.6875rem] text-destructive">{keyError}</p>
 					{/if}
 				{/if}
 			</div>
+			{#if authType === 'privateKey'}
+				<div class="grid gap-1.5">
+					<Label for="server-key-passphrase">Key passphrase (optional)</Label>
+					<Input
+						id="server-key-passphrase"
+						name="passphrase"
+						type="password"
+						bind:value={passphrase}
+						autocomplete="new-password"
+						class="h-9 font-mono"
+					/>
+					<p class="text-[0.6875rem] text-muted-foreground">
+						Required only for a passphrase-protected key. Encrypted at rest with your credentials.
+					</p>
+				</div>
+			{/if}
 
 			<div class="grid gap-1.5">
 				<Label for="server-dokku-bin">Remote dokku binary</Label>
@@ -351,13 +350,16 @@
 					spellcheck={false}
 					class="h-9 font-mono"
 				/>
+				<p class="text-[0.6875rem] text-muted-foreground">
+					Used for shell connections. Restricted Dokku SSH connections receive commands directly.
+				</p>
 			</div>
 
 			<Dialog.Footer class="gap-2 sm:justify-end">
 				<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
 				<Button type="submit" disabled={!valid || submitting}>
 					<PlusIcon />
-					{submitting ? 'Connecting…' : 'Add server'}
+					{submitting ? 'Saving…' : 'Add server'}
 				</Button>
 			</Dialog.Footer>
 		</form>

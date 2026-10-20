@@ -51,7 +51,7 @@ func TestServerCredentialsSeparateFromPublicRecords(t *testing.T) {
 	r := repo.NewServers(testkit.Database(t))
 	ctx := context.Background()
 	input := model.ManagedServer{ID: "remote", Name: "Remote", Host: "host.test", Port: 22, Username: "dokku", AuthType: "password", DokkuBin: "/usr/bin/dokku"}
-	if err := r.Insert(ctx, input, "encrypted-secret", nil, 1); err != nil {
+	if err := r.Insert(ctx, input, "encrypted-secret", nil, nil, 1); err != nil {
 		t.Fatal(err)
 	}
 	records, err := r.List(ctx)
@@ -62,7 +62,7 @@ func TestServerCredentialsSeparateFromPublicRecords(t *testing.T) {
 	if strings.Contains(string(data), "secret") {
 		t.Fatal(string(data))
 	}
-	_, _, _, _, cipher, _, err := r.EncryptedCredentials(ctx, "remote")
+	_, _, _, _, cipher, _, _, err := r.EncryptedCredentials(ctx, "remote")
 	if err != nil || cipher != "encrypted-secret" {
 		t.Fatal(cipher, err)
 	}

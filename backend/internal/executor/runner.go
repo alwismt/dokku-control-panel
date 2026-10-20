@@ -6,29 +6,49 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/user"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
 type Runner struct {
-	DokkuBin string
-	Env      []string
+	DokkuBin    string
+	DockerBin   string
+	Env         []string
+	dockerPaths []string
 }
 type RunSpec struct {
-	Argv      []string
-	Timeout   time.Duration
-	MaxBuffer int
-	Binary    Binary
+	Privileged bool
+	Argv       []string
+	Timeout    time.Duration
+	MaxBuffer  int
+	Binary     Binary
 }
 type StreamSpec struct {
-	Argv    []string
-	Timeout time.Duration
-	Binary  Binary
+	Privileged bool
+	Argv       []string
+	Timeout    time.Duration
+	Binary     Binary
 }
 
-func NewRunner(dokkuBin string) *Runner { return &Runner{DokkuBin: dokkuBin, Env: minimalEnv()} }
+func NewRunner(dokkuBin string) *Runner {
+	env := minimalEnv()
+	value := func(key string) string {
+		for _, entry := range env {
+			if v, ok := strings.CutPrefix(entry, key+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	paths := dockerBinaryPaths(runtime.GOOS, value("HOME"), value("PATH"))
+	binary, _ := findDockerBinary(paths)
+	return &Runner{DokkuBin: dokkuBin, DockerBin: binary, Env: env, dockerPaths: paths}
+}
 func minimalEnv() []string {
 	path := os.Getenv("PATH")
 	if path == "" {
@@ -36,28 +56,53 @@ func minimalEnv() []string {
 	}
 	home := os.Getenv("HOME")
 	if home == "" {
-		home = "/"
+		if current, err := user.Current(); err == nil {
+			home = current.HomeDir
+		}
+		if home == "" {
+			home = "/"
+		}
 	}
-	return []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "TERM=dumb", "NO_COLOR=1"}
+	env := []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "TERM=dumb", "NO_COLOR=1"}
+	// Keep Docker's endpoint/context configuration without inheriting web app
+	// secrets or arbitrary process settings. HOME also preserves the saved context.
+	for _, key := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }
-func (r *Runner) binPath(b Binary) string {
+func (r *Runner) binPath(b Binary) (string, error) {
 	switch b {
 	case BinaryDocker:
-		return "/usr/bin/docker"
+		if executableFile(r.DockerBin) {
+			return r.DockerBin, nil
+		}
+		// Do not cache a miss: Docker may be installed or restored after startup.
+		// Immutable paths also keep simultaneous discovery and log requests race-free.
+		return findDockerBinary(r.dockerPaths)
 	case BinarySS:
-		return "/usr/bin/ss"
+		return "/usr/bin/ss", nil
 	default:
-		return r.DokkuBin
+		return r.DokkuBin, nil
 	}
 }
 func (r *Runner) Run(spec RunSpec) ExecResult {
 	return r.RunContext(context.Background(), spec)
 }
 func (r *Runner) RunContext(parent context.Context, spec RunSpec) ExecResult {
+	if spec.Privileged && os.Geteuid() != 0 {
+		return ExecResult{Stderr: "Plugin setup requires root access. Configure the privileged executor or use a root SSH connection."}
+	}
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, spec.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.binPath(spec.Binary), spec.Argv...)
+	binary, err := r.binPath(spec.Binary)
+	if err != nil {
+		return ExecResult{Stderr: err.Error(), DurationMs: time.Since(started).Milliseconds()}
+	}
+	cmd := exec.CommandContext(ctx, binary, spec.Argv...)
 	cmd.Env = r.Env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -154,8 +199,28 @@ func (h *processHandle) Close() {
 	}
 }
 func (r *Runner) Stream(spec StreamSpec, handlers StreamHandlers) StreamHandle {
+	if spec.Privileged && os.Geteuid() != 0 {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handlers.OnData(StreamChunk{Stream: "stderr", Data: "Plugin setup requires root access. Configure the privileged executor or use a root SSH connection.\n"})
+			handlers.OnEnd(StreamEnd{Reason: "error", Error: "Plugin setup requires root access"})
+		}()
+		return closeHandle(func() { <-done })
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), spec.Timeout)
-	cmd := exec.CommandContext(ctx, r.binPath(spec.Binary), spec.Argv...)
+	binary, err := r.binPath(spec.Binary)
+	if err != nil {
+		done := make(chan struct{})
+		handle := &processHandle{cancel: cancel, done: done}
+		go func() {
+			defer close(done)
+			defer cancel()
+			handlers.OnEnd(StreamEnd{Reason: "error", Error: err.Error()})
+		}()
+		return handle
+	}
+	cmd := exec.CommandContext(ctx, binary, spec.Argv...)
 	cmd.Env = r.Env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, _ := cmd.StdoutPipe()

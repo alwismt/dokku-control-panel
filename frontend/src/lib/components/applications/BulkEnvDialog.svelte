@@ -90,6 +90,7 @@
 						effect.
 					</p>
 					<div class="flex items-center gap-2">
+						<input type="hidden" name="restart" value="off" />
 						<Checkbox id="bulk-restart" name="restart" value="on" bind:checked={restart} />
 						<Label for="bulk-restart" class="text-xs">Restart the app after saving</Label>
 					</div>

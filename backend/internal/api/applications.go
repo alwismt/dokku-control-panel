@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -159,13 +161,20 @@ func (s *Server) appEnv(w http.ResponseWriter, r *http.Request, sess *model.Sess
 
 func (s *Server) appEnvSet(w http.ResponseWriter, r *http.Request, sess *model.Session) {
 	var body struct {
-		Name, Value string
-		Restart     *bool
+		Key     string `json:"key"`
+		Name    string `json:"name"`
+		Value   string `json:"value"`
+		Restart any    `json:"restart"`
 	}
 	if !httpx.Decode(w, r, &body) {
 		return
 	}
-	if err := s.Apps.SetEnv(r.Context(), r.PathValue("name"), map[string]string{body.Name: body.Value}, s.actor(sess)); err != nil {
+	key := firstNonEmpty(body.Key, body.Name)
+	if key == "" {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "Environment variable key is required"})
+		return
+	}
+	if err := s.Apps.SetEnv(r.Context(), r.PathValue("name"), map[string]string{key: body.Value}, restartValue(body.Restart), s.actor(sess)); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -174,8 +183,9 @@ func (s *Server) appEnvSet(w http.ResponseWriter, r *http.Request, sess *model.S
 
 func (s *Server) appEnvBulk(w http.ResponseWriter, r *http.Request, sess *model.Session) {
 	var body struct {
-		Vars map[string]string `json:"vars"`
-		Text string            `json:"text"`
+		Vars    map[string]string `json:"vars"`
+		Text    string            `json:"text"`
+		Restart any               `json:"restart"`
 	}
 	if !httpx.Decode(w, r, &body) {
 		return
@@ -185,26 +195,73 @@ func (s *Server) appEnvBulk(w http.ResponseWriter, r *http.Request, sess *model.
 		vars = map[string]string{}
 	}
 	if body.Text != "" {
-		for _, line := range strings.Split(body.Text, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			k, v, ok := strings.Cut(line, "=")
-			if ok {
-				vars[strings.TrimSpace(k)] = strings.TrimSpace(v)
-			}
+		parsed, err := parseBulkEnv(body.Text)
+		if err != nil {
+			httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": err.Error()})
+			return
+		}
+		for k, v := range parsed {
+			vars[k] = v
 		}
 	}
-	if err := s.Apps.SetEnv(r.Context(), r.PathValue("name"), vars, s.actor(sess)); err != nil {
+	if len(vars) == 0 {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "At least one environment variable is required"})
+		return
+	}
+	if err := s.Apps.SetEnv(r.Context(), r.PathValue("name"), vars, restartValue(body.Restart), s.actor(sess)); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Environment variables updated"})
 }
 
+var exportPrefix = regexp.MustCompile(`^export\s+`)
+
+func parseBulkEnv(text string) (map[string]string, error) {
+	vars := make(map[string]string)
+	for i, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = exportPrefix.ReplaceAllString(line, "")
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("Line %d: expected KEY=value", i+1)
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+			v = v[1 : len(v)-1]
+		}
+		vars[k] = v
+	}
+	return vars, nil
+}
+
+func restartValue(value any) bool {
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		return v == "on" || v == "true" || v == "1"
+	default:
+		return true
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func (s *Server) appEnvUnset(w http.ResponseWriter, r *http.Request, sess *model.Session) {
 	var body struct {
+		Key  string   `json:"key"`
 		Name string   `json:"name"`
 		Keys []string `json:"keys"`
 	}
@@ -212,8 +269,12 @@ func (s *Server) appEnvUnset(w http.ResponseWriter, r *http.Request, sess *model
 		return
 	}
 	keys := body.Keys
-	if body.Name != "" {
-		keys = append(keys, body.Name)
+	if key := firstNonEmpty(body.Key, body.Name); key != "" {
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "Environment variable key is required"})
+		return
 	}
 	if err := s.Apps.UnsetEnv(r.Context(), r.PathValue("name"), keys, s.actor(sess)); err != nil {
 		httpx.WriteError(w, r, err)
@@ -224,17 +285,23 @@ func (s *Server) appEnvUnset(w http.ResponseWriter, r *http.Request, sess *model
 
 func (s *Server) appEnvReveal(w http.ResponseWriter, r *http.Request, sess *model.Session) {
 	var body struct {
+		Key  string `json:"key"`
 		Name string `json:"name"`
 	}
 	if !httpx.Decode(w, r, &body) {
 		return
 	}
-	val, err := s.Apps.RevealEnv(r.Context(), r.PathValue("name"), body.Name, s.actor(sess))
+	key := firstNonEmpty(body.Key, body.Name)
+	if key == "" {
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "Environment variable key is required"})
+		return
+	}
+	val, err := s.Apps.RevealEnv(r.Context(), r.PathValue("name"), key, s.actor(sess))
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Value revealed", "revealed": map[string]string{"name": body.Name, "value": val}})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Value revealed", "revealed": map[string]string{"name": key, "value": val}})
 }
 
 func (s *Server) appDomainsAdd(w http.ResponseWriter, r *http.Request, sess *model.Session) {

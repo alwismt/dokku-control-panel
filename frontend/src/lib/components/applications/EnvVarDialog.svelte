@@ -114,6 +114,7 @@
 						it picks up the new value.
 					</p>
 					<div class="flex items-center gap-2">
+						<input type="hidden" name="restart" value="off" />
 						<Checkbox id="env-restart" name="restart" value="on" bind:checked={restart} />
 						<Label for="env-restart" class="text-xs">Restart the app after saving</Label>
 					</div>

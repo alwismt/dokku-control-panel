@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strings"
@@ -9,9 +10,11 @@ import (
 )
 
 type FixtureExecutor struct {
-	mu       sync.Mutex
-	apps     map[string]fixtureApp
-	services map[string]map[string]fixtureService
+	mu                                                sync.Mutex
+	apps                                              map[string]fixtureApp
+	services                                          map[string]map[string]fixtureService
+	tls                                               map[string]bool
+	letsencryptInstalled, letsencryptEnabled, renewal bool
 }
 
 type fixtureApp struct {
@@ -30,6 +33,8 @@ type fixtureService struct {
 func NewFixtureExecutor() *FixtureExecutor { f := &FixtureExecutor{}; f.Reset(); return f }
 
 func (f *FixtureExecutor) Reset() {
+	f.tls = map[string]bool{"web-frontend": true, "api-service": true}
+	f.letsencryptInstalled, f.letsencryptEnabled, f.renewal = true, true, true
 	f.apps = map[string]fixtureApp{
 		"web-frontend": {true, true, map[string]int{"web": 2}, []string{"app.example.com", "www.example.com"}, map[string]string{"NODE_ENV": "production", "PORT": "5000", "DATABASE_URL": "postgres://u:fixture-pass@db:5432/web"}},
 		"api-service":  {true, true, map[string]int{"web": 1, "worker": 2}, []string{"api.example.com"}, map[string]string{"API_TOKEN": "fixture-token", "LOG_LEVEL": "info"}},
@@ -56,7 +61,23 @@ func (f *FixtureExecutor) Run(op string, args map[string]any) ExecResult {
 	case "version":
 		return ok("dokku version 0.38.31\n")
 	case "plugin.list":
-		return ok("  letsencrypt  0.9.4 enabled   Automated installation of let's encrypt certificates\n  postgres     1.40.0 enabled   Official postgres plugin\n  redis        1.38.0 enabled   Official redis plugin\n")
+		out := "  postgres     1.40.0 enabled   Official postgres plugin\n  redis        1.38.0 enabled   Official redis plugin\n"
+		if f.letsencryptInstalled {
+			state := "disabled"
+			if f.letsencryptEnabled {
+				state = "enabled"
+			}
+			out = "  letsencrypt  0.9.4 " + state + "   Automated installation of let's encrypt certificates\n" + out
+		}
+		return ok(out)
+	case "plugin.enable":
+		if args["plugin"] == "letsencrypt" {
+			f.letsencryptEnabled = true
+		}
+		return ok("")
+	case "letsencrypt.renewal.add":
+		f.renewal = true
+		return ok("Automatic renewal configured\n")
 	case "apps.list":
 		names := make([]string, 0, len(f.apps))
 		for n := range f.apps {
@@ -157,13 +178,24 @@ func (f *FixtureExecutor) Run(op string, args map[string]any) ExecResult {
 		return ok("")
 	case "certs.report":
 		var b strings.Builder
-		for _, n := range sortedKeys(f.apps) {
+		names := sortedKeys(f.apps)
+		if appName != "" {
+			names = []string{appName}
+		}
+		for _, n := range names {
+			if _, exists := f.apps[n]; !exists {
+				continue
+			}
 			b.WriteString(fmt.Sprintf("=====> %s ssl information\n", n))
-			b.WriteString("       Ssl enabled:                   true\n")
+			b.WriteString(fmt.Sprintf("       Ssl enabled:                   %v\n", f.tls[n]))
 			b.WriteString("       Ssl dir:                       /var/lib/dokku/certs\n")
+			if f.tls[n] {
+				b.WriteString("       Ssl hostnames:                 " + strings.Join(f.apps[n].domains, " ") + "\n")
+			}
 		}
 		return ok(b.String())
 	case "letsencrypt.enable", "letsencrypt.disable":
+		f.tls[appName] = op == "letsencrypt.enable"
 		return ok("")
 	case "config.show":
 		app, found := f.apps[appName]
@@ -233,7 +265,25 @@ func (f *FixtureExecutor) Run(op string, args map[string]any) ExecResult {
 		if !ok2 {
 			return fail(1, " !     service does not exist")
 		}
-		return ok(fmt.Sprintf("=====> %s %s information\n       Status: %s\n       Version: %s\n       Links: %s\n", plugin, name, svc.status, svc.version, strings.Join(svc.links, " ")))
+		root := "/var/lib/dokku/services/" + plugin + "/" + name
+		return ok(fmt.Sprintf(`=====> %s %s information
+       Id: %s
+       Status: %s
+       Version: %s:%s
+       Image: %s
+       Image version: %s
+       Internal ip: 172.18.0.2
+       Exposed ports: Service not currently exposed
+       Config dir: %s/config
+       Data dir: %s/data
+       Service root: %s
+       Backend: docker
+       Restart policy: unless-stopped
+       Initial network: bridge
+       Links: %s
+`, plugin, name, fixtureServiceContainer(plugin, name), svc.status, plugin, svc.version,
+			plugin, svc.version, root, root, root, strings.Join(svc.links, " ")))
+
 	case "service.create":
 		plugin, _ := args["plugin"].(string)
 		name, _ := args["name"].(string)
@@ -244,8 +294,16 @@ func (f *FixtureExecutor) Run(op string, args map[string]any) ExecResult {
 		return ok("-----> Created " + plugin + " service " + name + "\n")
 	case "service.link", "service.unlink", "service.start", "service.stop", "service.restart":
 		return ok("")
-	case "service.logs":
-		return ok("fixture service log line 1\nfixture service log line 2\n")
+	case "docker.logs.tail":
+		container, _ := args["container"].(string)
+		for plugin, services := range f.services {
+			for name := range services {
+				if fixtureServiceContainer(plugin, name) == container {
+					return ok(fmt.Sprintf("%s %s ready\n%s accepting connections\n", plugin, name, name))
+				}
+			}
+		}
+		return ok("")
 	case "docker.ps":
 		return ok(`{"ID":"abc123def456","Names":"/web-frontend.web.1","Image":"dokku/web-frontend:latest","State":"running","Status":"Up 2 hours","Labels":"com.dokku.app-name=web-frontend"}` + "\n")
 	case "docker.version":
@@ -262,18 +320,54 @@ func (f *FixtureExecutor) Stream(op string, args map[string]any, h StreamHandler
 		defer close(done)
 		defer func() { h.OnEnd(StreamEnd{ExitCode: intPtr(0), Reason: "exit"}) }()
 		switch op {
+		case "plugin.install":
+			if args["plugin"] == "letsencrypt" {
+				f.mu.Lock()
+				f.letsencryptInstalled, f.letsencryptEnabled = true, true
+				f.mu.Unlock()
+			}
+			h.OnData(StreamChunk{Stream: "stdout", Data: "Plugin installed\n"})
+			return
 		case "apps.create":
 			f.mu.Lock()
 			f.apps[args["app"].(string)] = fixtureApp{config: map[string]string{}, scale: map[string]int{}}
+			delete(f.tls, args["app"].(string))
 			f.mu.Unlock()
 			h.OnData(StreamChunk{Stream: "stderr", Data: "-----> Creating " + args["app"].(string) + "...\n"})
 			return
 		case "apps.destroy":
 			f.mu.Lock()
 			delete(f.apps, args["app"].(string))
+			delete(f.tls, args["app"].(string))
 			f.mu.Unlock()
 			h.OnData(StreamChunk{Stream: "stderr", Data: "-----> Destroying " + args["app"].(string) + "...\n"})
 			return
+		case "docker.logs.follow":
+			container, _ := args["container"].(string)
+			label := ""
+			f.mu.Lock()
+			for plugin, services := range f.services {
+				for name := range services {
+					if fixtureServiceContainer(plugin, name) == container {
+						label = plugin + " " + name
+					}
+				}
+			}
+			f.mu.Unlock()
+			if label == "" {
+				break
+			}
+			h.OnData(StreamChunk{Stream: "stdout", Data: label + " ready\n"})
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-closed:
+					return
+				case <-ticker.C:
+					h.OnData(StreamChunk{Stream: "stdout", Data: label + " accepting connections\n"})
+				}
+			}
 		case "service.destroy":
 			f.mu.Lock()
 			plugin, _ := args["plugin"].(string)
@@ -312,4 +406,8 @@ func sortedKeys[T any](m map[string]T) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func fixtureServiceContainer(plugin, name string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(plugin+":"+name)))
 }

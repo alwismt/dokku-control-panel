@@ -182,6 +182,11 @@
 				<div class="min-w-0 flex-1">
 					<div class="flex flex-wrap items-center gap-2.5">
 						<Card.Title class="text-base font-semibold">{remote.name}</Card.Title>
+						{#if active && data.server.sshCommandMode === 'dokku'}
+							<span class="rounded-md border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
+								Dokku commands only
+							</span>
+						{/if}
 						{#if active}
 							<StatusBadge
 								status={data.server.connected === null
@@ -263,9 +268,11 @@
 				{:else}
 					<EmptyState
 						bare
-						tone="danger"
+						tone={res.code === 'SSH_SHELL_REQUIRED' ? 'default' : 'danger'}
 						icon={CpuIcon}
-						title="Metrics unavailable"
+						title={res.code === 'SSH_SHELL_REQUIRED'
+							? 'Metrics require shell access'
+							: 'Metrics unavailable'}
 						description={res.error}
 					/>
 				{/if}
@@ -310,9 +317,11 @@
 				{:else}
 					<EmptyState
 						bare
-						tone="danger"
+						tone={res.code === 'SSH_SHELL_REQUIRED' ? 'default' : 'danger'}
 						icon={MemoryStickIcon}
-						title="Metrics unavailable"
+						title={res.code === 'SSH_SHELL_REQUIRED'
+							? 'Metrics require shell access'
+							: 'Metrics unavailable'}
 						description={res.error}
 					/>
 				{/if}
@@ -351,9 +360,11 @@
 				{:else}
 					<EmptyState
 						bare
-						tone="danger"
+						tone={res.code === 'SSH_SHELL_REQUIRED' ? 'default' : 'danger'}
 						icon={HardDriveIcon}
-						title="Metrics unavailable"
+						title={res.code === 'SSH_SHELL_REQUIRED'
+							? 'Metrics require shell access'
+							: 'Metrics unavailable'}
 						description={res.error}
 					/>
 				{/if}

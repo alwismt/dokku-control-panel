@@ -15,9 +15,19 @@
 		skipRedirect?: boolean;
 		onDismiss?: () => void;
 		onSuccess?: (job: OperationJobSnapshot) => void;
+		onSnapshot?: (job: OperationJobSnapshot) => void;
+		onError?: (message: string) => void;
 	}
 
-	let { jobId, initial = null, skipRedirect = false, onDismiss, onSuccess }: Props = $props();
+	let {
+		jobId,
+		initial = null,
+		skipRedirect = false,
+		onDismiss,
+		onSuccess,
+		onSnapshot,
+		onError
+	}: Props = $props();
 
 	let job = $state<OperationJobSnapshot | null>(null);
 	let errorMessage = $state<string | null>(null);
@@ -28,6 +38,8 @@
 		if (job.status === 'error') return 'Operation failed';
 		if (job.status === 'success') {
 			switch (job.kind) {
+				case 'plugin.install':
+					return "Let's Encrypt setup complete";
 				case 'service.provision':
 					return 'Service created';
 				case 'service.destroy':
@@ -41,6 +53,8 @@
 			}
 		}
 		switch (job.kind) {
+			case 'plugin.install':
+				return "Setting up Let's Encrypt";
 			case 'service.provision':
 				return 'Provisioning service';
 			case 'service.destroy':
@@ -57,6 +71,14 @@
 	const phaseLabel = $derived.by(() => {
 		if (!job) return 'Starting…';
 		switch (job.phase) {
+			case 'checking_plugin':
+				return 'Checking plugin…';
+			case 'enabling_plugin':
+				return 'Enabling plugin…';
+			case 'configuring_renewal':
+				return 'Configuring automatic renewal…';
+			case 'verifying_plugin':
+				return 'Verifying setup…';
 			case 'installing_plugin':
 				return `Installing ${job.plugin} plugin…`;
 			case 'creating_service':
@@ -78,6 +100,7 @@
 
 	const resourceLabel = $derived.by(() => {
 		if (!job) return '';
+		if (job.kind === 'plugin.install') return job.plugin ?? job.resourceName;
 		return job.plugin ? `${job.plugin}/${job.resourceName}` : job.resourceName;
 	});
 
@@ -101,6 +124,7 @@
 		return watchOperation(id, {
 			onSnapshot(next) {
 				job = next;
+				onSnapshot?.(next);
 				errorMessage = null;
 				queueMicrotask(() => {
 					if (logEl) logEl.scrollTop = logEl.scrollHeight;
@@ -119,6 +143,7 @@
 			},
 			onError(message) {
 				errorMessage = message;
+				onError?.(message);
 			}
 		});
 	});

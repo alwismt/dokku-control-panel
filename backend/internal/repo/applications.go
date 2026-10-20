@@ -43,6 +43,32 @@ func (a *Applications) Metadata(ctx context.Context) (map[string]*model.AppMetad
 	return out, nil
 }
 
+// MetadataForApp avoids reading metadata for unrelated applications.
+func (a *Applications) MetadataForApp(ctx context.Context, name string) (*model.AppMetadata, error) {
+	var dn, desc, notes, tags sql.NullString
+	err := a.db.QueryRowContext(ctx, `SELECT display_name, description, notes, tags FROM application_metadata WHERE app_name=?`, name).Scan(&dn, &desc, &notes, &tags)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := &model.AppMetadata{Tags: []string{}}
+	if dn.Valid {
+		m.DisplayName = &dn.String
+	}
+	if desc.Valid {
+		m.Description = &desc.String
+	}
+	if notes.Valid {
+		m.Notes = &notes.String
+	}
+	if tags.Valid {
+		_ = json.Unmarshal([]byte(tags.String), &m.Tags)
+	}
+	return m, nil
+}
+
 func (a *Applications) ListDeployments(ctx context.Context, name string, limit int) ([]map[string]any, error) {
 	if limit <= 0 {
 		limit = 5

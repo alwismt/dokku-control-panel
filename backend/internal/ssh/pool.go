@@ -21,6 +21,7 @@ type SSHManager struct {
 	dial                                     func(context.Context, Target) (*ssh.Client, error)
 	keepalive, heartbeatTimeout, idleTimeout time.Duration
 	closed                                   bool
+	detectTimeout                            time.Duration
 }
 type sshEntry struct {
 	fingerprint [32]byte
@@ -33,14 +34,15 @@ type sshEntry struct {
 	active      int
 	lastUsed    time.Time
 	retired     bool
+	mode        CommandMode
 }
 
 func NewSSHManager() *SSHManager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &SSHManager{entries: map[string]*sshEntry{}, ctx: ctx, cancel: cancel, dial: dialSSH, keepalive: 30 * time.Second, heartbeatTimeout: 10 * time.Second, idleTimeout: 5 * time.Minute}
+	return &SSHManager{entries: map[string]*sshEntry{}, ctx: ctx, cancel: cancel, dial: dialSSH, keepalive: 30 * time.Second, heartbeatTimeout: 10 * time.Second, idleTimeout: 5 * time.Minute, detectTimeout: 5 * time.Second}
 }
 func targetFingerprint(target Target) [32]byte {
-	b, _ := json.Marshal([]any{target.Host, target.Port, target.Username, target.Password, target.PrivateKey, target.Identity})
+	b, _ := json.Marshal([]any{target.Host, target.Port, target.Username, target.Password, target.PrivateKey, target.Passphrase, target.Identity, target.DetectCommandMode})
 	return sha256.Sum256(b)
 }
 func (m *SSHManager) entry(id string, target Target) (*sshEntry, error) {
@@ -67,8 +69,14 @@ func (m *SSHManager) entry(id string, target Target) (*sshEntry, error) {
 	m.entries[id] = e
 	go func() {
 		client, err := m.dial(ctx, target)
+		mode := ShellMode
+		if err == nil && target.DetectCommandMode {
+			// Detection completes before publishing the connection, so concurrent callers
+			// share it and no operation can race with a probe or exceed session limits.
+			mode, err = detectCommandMode(ctx, client, m.detectTimeout)
+		}
 		m.mu.Lock()
-		e.client, e.err = client, err
+		e.client, e.err, e.mode = client, err, mode
 		if err != nil || e.ctx.Err() != nil {
 			if m.entries[id] == e {
 				delete(m.entries, id)
@@ -157,23 +165,30 @@ func takeSlot(ctx context.Context, e *sshEntry, slots chan struct{}) error {
 	}
 }
 func (m *SSHManager) session(ctx context.Context, id string, target Target, continuous bool) (*ssh.Session, func(), error) {
+	session, _, release, err := m.sessionEntry(ctx, id, target, continuous)
+	return session, release, err
+}
+func (m *SSHManager) sessionEntry(ctx context.Context, id string, target Target, continuous bool) (*ssh.Session, *sshEntry, func(), error) {
 	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
 		e, err := m.entry(id, target)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil, ctx.Err()
+			return nil, nil, nil, ctx.Err()
 		case <-e.ready:
 		}
 		if e.err != nil {
-			return nil, nil, e.err
+			return nil, nil, nil, e.err
 		}
 		if continuous {
 			if err := takeSlot(ctx, e, e.logs); err != nil {
 				if ctx.Err() != nil {
-					return nil, nil, ctx.Err()
+					return nil, nil, nil, ctx.Err()
 				}
 				continue
 			}
@@ -183,7 +198,7 @@ func (m *SSHManager) session(ctx context.Context, id string, target Target, cont
 				<-e.logs
 			}
 			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
+				return nil, nil, nil, ctx.Err()
 			}
 			continue
 		}
@@ -224,24 +239,24 @@ func (m *SSHManager) session(ctx context.Context, id string, target Target, cont
 		}()
 		select {
 		case <-ctx.Done():
-			return nil, nil, ctx.Err()
+			return nil, nil, nil, ctx.Err()
 		case r := <-result:
 			if r.err == nil {
 				stop := context.AfterFunc(ctx, func() { r.session.Close() })
-				return r.session, sync.OnceFunc(func() { stop(); r.session.Close(); release() }), nil
+				return r.session, e, sync.OnceFunc(func() { stop(); r.session.Close(); release() }), nil
 			}
 			release()
 			var rejected *ssh.OpenChannelError
 			if errors.As(r.err, &rejected) {
-				return nil, nil, r.err
+				return nil, nil, nil, r.err
 			}
 			m.drop(id, e)
 			if attempt == 1 {
-				return nil, nil, r.err
+				return nil, nil, nil, r.err
 			}
 		}
 	}
-	return nil, nil, fmt.Errorf("SSH session unavailable")
+	return nil, nil, nil, fmt.Errorf("SSH session unavailable")
 }
 func (m *SSHManager) Forget(id string) {
 	m.mu.Lock()

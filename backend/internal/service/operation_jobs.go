@@ -32,6 +32,9 @@ func NewOperationJobs(parent context.Context, repository *repo.Jobs, activity *r
 }
 
 func (o *OperationJobs) Start(ctx context.Context, kind, plugin, resourceName, redirectTo string, actor *model.Actor) (string, error) {
+	if kind == "plugin.install" && (plugin != "letsencrypt" || resourceName != "letsencrypt") {
+		return "", &dokku.Error{Code: "VALIDATION", Message: "Unsupported plugin setup"}
+	}
 	id := security.NewID()
 	now := time.Now().UnixMilli()
 	serverID := serverctx.ServerID(ctx)
@@ -43,6 +46,21 @@ func (o *OperationJobs) Start(ctx context.Context, kind, plugin, resourceName, r
 	defer o.mu.Unlock()
 	if o.stopping || o.ctx.Err() != nil {
 		return "", fmt.Errorf("operation jobs are shutting down")
+	}
+	if kind == "plugin.install" {
+		ids, err := o.repository.ActivePluginSetups(ctx, serverID, plugin)
+		if err != nil {
+			return "", err
+		}
+		for _, activeID := range ids {
+			job, err := o.repository.Get(ctx, activeID)
+			if err != nil {
+				return "", err
+			}
+			if o.live[activeID] && job.Kind == kind && job.Plugin != nil && *job.Plugin == plugin {
+				return activeID, nil
+			}
+		}
 	}
 	err := o.repository.Insert(ctx, model.OperationJob{ID: id, ServerID: serverID, Kind: kind, Plugin: pluginPtr, ResourceName: resourceName, RedirectTo: redirectTo, CreatedBy: actorID(actor)}, now)
 	if err != nil {
@@ -110,6 +128,8 @@ func (o *OperationJobs) run(id, serverID, kind, plugin, name string, actor *mode
 	}
 	var err error
 	switch kind {
+	case "plugin.install":
+		err = o.setupLetsEncrypt(ctx, id, meta, appendLog, stream)
 	case "app.create":
 		err = stream("apps.create", "creating_app", map[string]any{"app": name})
 	case "app.destroy":
@@ -194,6 +214,8 @@ func (o *OperationJobs) Get(ctx context.Context, id string) (*model.OperationJob
 		return o.Get(ctx, id)
 	}
 	switch j.Kind {
+	case "plugin.install":
+		j.SuccessMessage = "Let's Encrypt installed and automatic renewal configured"
 	case "app.create":
 		j.SuccessMessage = "Application created"
 	case "app.destroy":

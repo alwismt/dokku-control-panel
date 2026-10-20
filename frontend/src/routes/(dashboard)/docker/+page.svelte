@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { withConnection } from '#lib/api/resource.svelte.ts';
 	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
 	import { toastEnhance } from '#lib/helpers/actions.ts';
 	import ContainerLogsDialog from '#lib/components/applications/ContainerLogsDialog.svelte';
@@ -23,7 +24,7 @@
 	import type { PageProps } from './$types';
 
 	let { data: routeData }: PageProps = $props();
-	const data = $derived({ ...routeData, docker: routeData.dockerResource.promise });
+	const data = $derived({ ...withConnection(routeData), docker: routeData.dockerResource.promise });
 
 	let query = $state('');
 	let refreshing = $state(false);
@@ -100,7 +101,13 @@
 		<Skeleton class="h-40 w-full" />
 	</div>
 {:then res}
-	{#if !res.ok}
+	{#if data.server.sshCommandMode === 'dokku'}
+		<EmptyState
+			icon={PackageIcon}
+			title="Docker requires shell access"
+			description="This connection supports Dokku commands only. Connect with an SSH account that provides shell access to view Docker containers. Dokku applications and services remain available."
+		/>
+	{:else if !res.ok}
 		<EmptyState
 			tone="danger"
 			icon={PackageIcon}

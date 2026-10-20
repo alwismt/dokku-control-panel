@@ -25,11 +25,23 @@ type StreamHandlers struct {
 type StreamHandle interface{ Close() }
 
 type Target struct {
-	Host       string
-	Port       int
-	Username   string
-	Password   string `json:"-"`
-	PrivateKey string `json:"-"`
+	Host              string
+	Port              int
+	Username          string
+	Password          string `json:"-"`
+	PrivateKey        string `json:"-"`
+	Passphrase        string `json:"-"`
+	DetectCommandMode bool
 	// Identity invalidates a pooled transport when its execution configuration changes.
 	Identity string
 }
+
+type CommandMode string
+
+const (
+	ShellMode CommandMode = "shell"
+	DokkuMode CommandMode = "dokku"
+)
+
+// PrepareCommand runs after leasing a session, using that transport's detected mode.
+type PrepareCommand func(CommandMode) (string, error)

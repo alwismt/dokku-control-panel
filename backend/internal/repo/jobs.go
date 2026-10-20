@@ -10,6 +10,23 @@ import (
 
 type Jobs struct{ db *sql.DB }
 
+func (o *Jobs) ActivePluginSetups(ctx context.Context, serverID, plugin string) ([]string, error) {
+	rows, err := o.db.QueryContext(ctx, `SELECT id FROM operation_jobs WHERE server_id=? AND kind='plugin.install' AND plugin=? AND status IN ('queued','running')`, serverID, plugin)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func NewJobs(db *sql.DB) *Jobs { return &Jobs{db: db} }
 func (o *Jobs) Get(ctx context.Context, id string) (*model.OperationJob, error) {
 	var j model.OperationJob

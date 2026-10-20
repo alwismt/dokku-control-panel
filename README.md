@@ -12,10 +12,17 @@ The browser-facing process stays unprivileged; Dokku calls go through a separate
 
 - Applications: list/search, create, start / stop / restart / rebuild, scale, delete
 - Environment variables (masked; audited reveal), domains, TLS via Let's Encrypt
-- Live application logs (Server-Sent Events) and datastore log snapshots
+- Live application and datastore logs (Server-Sent Events), plus datastore log snapshots
 - Datastores: create, link/unlink, info, logs, delete
 - Multi-server SSH targets, Docker discovery, activity log, single admin role
 - First-run setup via a one-time token; public sign-up is disabled
+
+Datastore logs resolve the service container through Dokku and stream through Docker, supporting
+both Bash and Go datastore plugins. The Logs tab keeps up to 5,000 lines; its line selector controls
+the initial backlog. Streams end after 15 minutes and can be reconnected manually. The JSON
+snapshot endpoint remains available at `/api/services/{type}/{name}/logs`; live SSE uses
+`/api/services/{type}/{name}/logs/stream`. Deploy the updated binary to both the web and executor
+services when upgrading.
 
 ## Stack
 
@@ -49,6 +56,20 @@ Set `PORT` to use another backend port; the development proxy follows it.
 
 `USE_FIXTURES=true` serves in-memory fake Dokku data when `NODE_ENV` is not `production`.
 Production units explicitly set `USE_FIXTURES=false`.
+
+Docker is detected automatically on Linux and macOS without Docker-specific `.env` settings.
+The panel searches `PATH` and standard Docker, Homebrew and Docker Desktop installation
+locations, then uses the current user's selected Docker context. Docker must be installed,
+running and accessible to the execution user. If Docker is installed after the panel starts,
+retry discovery without restarting the panel. Existing explicit Docker environment settings
+remain supported; the panel does not select a different runtime when the current context fails.
+Dokku features separately require Dokku on the selected server; Docker discovery does not
+require a local Dokku installation. Explicit fixture mode continues to serve fake data.
+
+Production privilege separation uses the optional panel executor described in
+[deploy/INSTALL.md](deploy/INSTALL.md). Its Unix socket connects the panel's two processes;
+it is separate from Docker's executable and daemon socket. An explicitly configured executor
+must be available; the panel does not fall back to direct execution when it fails.
 
 ### First login
 

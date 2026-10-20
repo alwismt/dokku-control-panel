@@ -11,6 +11,7 @@ import (
 	"github.com/alwismt/dokku-control-panel/backend/internal/httpx"
 	"github.com/alwismt/dokku-control-panel/backend/internal/model"
 	"github.com/alwismt/dokku-control-panel/backend/internal/security"
+	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
 )
 
 func (s *Server) appLogsSSE(w http.ResponseWriter, r *http.Request, sess *model.Session) {
@@ -50,7 +51,7 @@ func (s *Server) appLogsSSE(w http.ResponseWriter, r *http.Request, sess *model.
 			send("end", map[string]any{"reason": end.Reason})
 			close(done)
 		},
-	}, executor.RequestMeta{Actor: sess.User.Email, RequestID: security.NewID()})
+	}, executor.RequestMeta{Actor: sess.User.Email, RequestID: security.NewID(), ServerID: serverctx.ServerID(r.Context())})
 	if err != nil {
 		send("error", map[string]any{"message": err.Error()})
 		return
@@ -71,6 +72,11 @@ func (s *Server) appLogsSSE(w http.ResponseWriter, r *http.Request, sess *model.
 }
 
 func (s *Server) containerLogsSSE(w http.ResponseWriter, r *http.Request, sess *model.Session) {
+	serverID := serverctx.ServerID(r.Context())
+	if err := s.Executor.RequireShell(r.Context(), serverID); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
 	id := r.PathValue("id")
 	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
 	if lines <= 0 {
@@ -97,7 +103,7 @@ func (s *Server) containerLogsSSE(w http.ResponseWriter, r *http.Request, sess *
 			}
 		},
 		OnEnd: func(end executor.StreamEnd) { send("end", map[string]any{"reason": end.Reason}); close(done) },
-	}, executor.RequestMeta{Actor: sess.User.Email})
+	}, executor.RequestMeta{Actor: sess.User.Email, ServerID: serverID})
 	if err != nil {
 		send("error", map[string]any{"message": err.Error()})
 		return

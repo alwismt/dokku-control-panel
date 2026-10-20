@@ -16,9 +16,9 @@ import (
 func dialSSH(ctx context.Context, target Target) (*ssh.Client, error) {
 	var auths []ssh.AuthMethod
 	if target.PrivateKey != "" {
-		signer, err := ssh.ParsePrivateKey([]byte(target.PrivateKey))
+		signer, err := ParsePrivateKey(target.PrivateKey, target.Passphrase)
 		if err != nil {
-			return nil, fmt.Errorf("SSH private key could not be parsed")
+			return nil, err
 		}
 		auths = append(auths, ssh.PublicKeys(signer))
 	} else if target.Password != "" {
@@ -50,19 +50,33 @@ func dialSSH(ctx context.Context, target Target) (*ssh.Client, error) {
 }
 
 func (m *SSHManager) Run(parent context.Context, id string, target Target, command string, timeout time.Duration, maxBuffer int) ExecResult {
+	result, _ := m.RunPrepared(parent, id, target, func(CommandMode) (string, error) { return command, nil }, timeout, maxBuffer)
+	return result
+}
+
+func (m *SSHManager) RunPrepared(parent context.Context, id string, target Target, prepare PrepareCommand, timeout time.Duration, maxBuffer int) (ExecResult, error) {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	var out, errb limitBuffer
 	out.max, errb.max = maxBuffer, maxBuffer
 	var exit *int
+	var preparationError error
 	run := func() error {
-		session, release, err := m.session(ctx, id, target, false)
+		session, entry, release, err := m.sessionEntry(ctx, id, target, false)
 		if err != nil {
 			return fmt.Errorf("SSH session failed: %w", err)
 		}
 		defer release()
+		command, err := prepare(entry.mode)
+		if err != nil {
+			preparationError = err
+			return err
+		}
 		session.Stdout, session.Stderr = &out, &errb
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		err = session.Run(command)
 		if err == nil {
 			exit = intPtr(0)
@@ -80,11 +94,15 @@ func (m *SSHManager) Run(parent context.Context, id string, target Target, comma
 	}
 	timedOut := ctx.Err() == context.DeadlineExceeded
 	truncated := out.truncated || errb.truncated
-	return ExecResult{Ok: err == nil && ctx.Err() == nil && !truncated, ExitCode: exit, Stdout: out.String(), Stderr: errb.String(), TimedOut: timedOut, Truncated: truncated, DurationMs: time.Since(started).Milliseconds()}
+	return ExecResult{Ok: err == nil && ctx.Err() == nil && !truncated, ExitCode: exit, Stdout: out.String(), Stderr: errb.String(), TimedOut: timedOut, Truncated: truncated, DurationMs: time.Since(started).Milliseconds()}, preparationError
 }
 
 // StreamSSH owns the connection until output has drained and emits exactly one end.
 func (m *SSHManager) Stream(id string, target Target, command string, timeout time.Duration, h StreamHandlers, continuous bool) StreamHandle {
+	return m.StreamPrepared(id, target, func(CommandMode) (string, error) { return command, nil }, timeout, h, continuous)
+}
+
+func (m *SSHManager) StreamPrepared(id string, target Target, prepare PrepareCommand, timeout time.Duration, h StreamHandlers, continuous bool) StreamHandle {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	done := make(chan struct{})
 	go func() {
@@ -99,16 +117,24 @@ func (m *SSHManager) Stream(id string, target Target, command string, timeout ti
 			}
 			h.OnEnd(end)
 		}()
-		session, release, err := m.session(ctx, id, target, continuous)
+		session, entry, release, err := m.sessionEntry(ctx, id, target, continuous)
 		if err != nil {
 			end.Error = "SSH session failed: " + err.Error()
 			return
 		}
 		defer release()
+		command, err := prepare(entry.mode)
+		if err != nil {
+			end.Error = err.Error()
+			return
+		}
 		// Serialize callbacks so final output is fully persisted before OnEnd.
 		var mu sync.Mutex
 		session.Stdout = streamWriter{write: func(p []byte) { mu.Lock(); defer mu.Unlock(); h.OnData(StreamChunk{Stream: "stdout", Data: string(p)}) }}
 		session.Stderr = streamWriter{write: func(p []byte) { mu.Lock(); defer mu.Unlock(); h.OnData(StreamChunk{Stream: "stderr", Data: string(p)}) }}
+		if ctx.Err() != nil {
+			return
+		}
 		err = session.Run(command)
 		if err == nil {
 			end = StreamEnd{Reason: "exit", ExitCode: intPtr(0)}

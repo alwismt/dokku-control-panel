@@ -34,8 +34,8 @@ func (s *Servers) List(ctx context.Context) ([]model.ManagedServer, error) {
 	return out, rows.Err()
 }
 
-func (s *Servers) Insert(ctx context.Context, m model.ManagedServer, cipher string, createdBy *string, now int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO servers (id, name, host, port, username, auth_type, secret_cipher, dokku_bin, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.Name, m.Host, m.Port, m.Username, m.AuthType, cipher, m.DokkuBin, createdBy, now, now)
+func (s *Servers) Insert(ctx context.Context, m model.ManagedServer, cipher string, passphraseCipher *string, createdBy *string, now int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO servers (id, name, host, port, username, auth_type, secret_cipher, passphrase_cipher, dokku_bin, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, m.ID, m.Name, m.Host, m.Port, m.Username, m.AuthType, cipher, passphraseCipher, m.DokkuBin, createdBy, now, now)
 	return err
 }
 func (s *Servers) Delete(ctx context.Context, id string) (int64, error) {
@@ -50,7 +50,7 @@ func (s *Servers) FindID(ctx context.Context, candidate string) (string, error) 
 	err := s.db.QueryRowContext(ctx, `SELECT id FROM servers WHERE id=?`, candidate).Scan(&id)
 	return id, err
 }
-func (s *Servers) EncryptedCredentials(ctx context.Context, id string) (host string, port int, user, authType, cipher, dokkuBin string, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT host, port, username, auth_type, secret_cipher, dokku_bin FROM servers WHERE id=?`, id).Scan(&host, &port, &user, &authType, &cipher, &dokkuBin)
+func (s *Servers) EncryptedCredentials(ctx context.Context, id string) (host string, port int, user, authType, cipher, passphraseCipher, dokkuBin string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT host, port, username, auth_type, secret_cipher, COALESCE(passphrase_cipher, ''), dokku_bin FROM servers WHERE id=?`, id).Scan(&host, &port, &user, &authType, &cipher, &passphraseCipher, &dokkuBin)
 	return
 }

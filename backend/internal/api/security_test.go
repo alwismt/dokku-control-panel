@@ -85,8 +85,32 @@ func TestBrowserSecretBoundaryAndAuditedReveal(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "fixture-pass") {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	w = call("POST", "/api/apps/web-frontend/env/reveal", "test-admin-session", "https://panel.test", map[string]string{"key": "DATABASE_URL"})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "fixture-pass") {
+		t.Fatal("key payload could not reveal env", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/apps/web-frontend/env/set", "test-admin-session", "https://panel.test", map[string]string{"key": "API_TOKEN", "value": "updated", "restart": "off"})
+	if w.Code != 200 {
+		t.Fatal("key payload could not set env", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/apps/web-frontend/env/unset", "test-admin-session", "https://panel.test", map[string]string{"key": "API_TOKEN"})
+	if w.Code != 200 {
+		t.Fatal("key payload could not unset env", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/apps/web-frontend/env/bulk", "test-admin-session", "https://panel.test", map[string]string{"text": "# config\nexport NODE_ENV=production\nTOKEN=\"one=two\"", "restart": "off"})
+	if w.Code != 200 {
+		t.Fatal("bulk env update failed", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/apps/web-frontend/env/bulk", "test-admin-session", "https://panel.test", map[string]string{"text": "invalid"})
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "Line 1: expected KEY=value") {
+		t.Fatal("malformed bulk env did not return a useful error", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/apps/web-frontend/env/reveal", "test-admin-session", "https://panel.test", map[string]string{})
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "key is required") {
+		t.Fatal("missing reveal key did not return a useful error", w.Code, w.Body.String())
+	}
 	var count int
-	if err := database.QueryRow(`SELECT count(*) FROM activity_logs WHERE action='config.reveal' AND metadata LIKE '%DATABASE_URL%' AND user_id='admin'`).Scan(&count); err != nil || count != 1 {
+	if err := database.QueryRow(`SELECT count(*) FROM activity_logs WHERE action='config.reveal' AND metadata LIKE '%DATABASE_URL%' AND user_id='admin'`).Scan(&count); err != nil || count != 2 {
 		t.Fatal("reveal not audited", count, err)
 	}
 	w = call("GET", "/api/activity", "test-admin-session", "", nil)

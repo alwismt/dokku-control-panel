@@ -4,6 +4,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { formatBytes, formatUptime } from '#lib/helpers/format.ts';
+	import { serviceDetailRows } from '#lib/helpers/service-details.ts';
 	import { BoxesIcon, InfoIcon, RefreshCwIcon, ServerIcon } from '#lib/icons.ts';
 	import type { PageProps } from './$types';
 	import type { ResolvedRouteData } from '#lib/api/resource.svelte.ts';
@@ -13,7 +14,7 @@
 	const service = $derived(data.service);
 	const host = $derived(data.host);
 	const isHost = $derived(data.isHost);
-	const details = $derived(Object.entries(service?.details ?? {}));
+	const details = $derived(service ? serviceDetailRows(service) : []);
 
 	let refreshing = $state(false);
 
@@ -154,30 +155,34 @@
 {:else if service}
 	<div class="grid gap-6 xl:grid-cols-3">
 		<Card.Root class="gap-0 py-0 xl:col-span-2">
-			<Card.Header class="border-b py-4">
-				<Card.Title class="flex items-center gap-2 text-sm font-semibold">
-					<InfoIcon class="size-4 text-muted-foreground" /> Service details
-				</Card.Title>
-				<Card.Description class="text-xs">
-					Reported by <code class="font-mono">dokku {data.plugin}:info</code>. Credentials and
-					connection strings are masked.
-				</Card.Description>
+			<Card.Header class="flex flex-row items-start justify-between gap-3 border-b py-4">
+				<div class="space-y-1">
+					<Card.Title class="flex items-center gap-2 text-sm font-semibold">
+						<InfoIcon class="size-4 text-muted-foreground" /> Service details
+					</Card.Title>
+					<Card.Description class="text-xs"
+						>Service status, network information and storage locations.</Card.Description
+					>
+				</div>
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={refresh}
+					disabled={refreshing}
+					aria-label="Refresh service details"
+				>
+					<RefreshCwIcon class={refreshing ? 'animate-spin' : ''} /> Refresh
+				</Button>
 			</Card.Header>
 			<Card.Content class="px-4 py-0">
-				{#if details.length === 0}
-					<p class="py-8 text-center text-xs text-muted-foreground">
-						Dokku reported no additional details.
-					</p>
-				{:else}
-					<dl class="divide-y text-xs">
-						{#each details as [key, value] (key)}
-							<div class="grid gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-								<dt class="text-muted-foreground">{key}</dt>
-								<dd class="font-mono break-all sm:col-span-2">{value || '—'}</dd>
-							</div>
-						{/each}
-					</dl>
-				{/if}
+				<dl class="divide-y text-xs" aria-label="Service details">
+					{#each details as { label, value } (label)}
+						<div class="grid gap-1 py-3 sm:grid-cols-3 sm:gap-4">
+							<dt class="text-muted-foreground">{label}</dt>
+							<dd class="min-w-0 font-mono break-all sm:col-span-2">{value}</dd>
+						</div>
+					{/each}
+				</dl>
 			</Card.Content>
 		</Card.Root>
 

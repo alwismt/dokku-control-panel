@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"sort"
+	"strings"
+	"sync"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
 	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
@@ -35,77 +37,96 @@ func (a *Applications) List(ctx context.Context, actor *model.Actor) ([]model.Ap
 	names := dokku.ParseNameList(stdout)
 	sort.Strings(names)
 
-	reports := map[string]model.ProcessReport{}
-	if out, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "ps.report", map[string]any{}, meta); err == nil {
-		for name, block := range dokku.ParseReport(out) {
-			reports[name] = processReportFromBlock(block)
-		}
-	}
-	domains := map[string][]string{}
-	domainReports := map[string]*model.DomainsReport{}
-	if out, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "domains.report", map[string]any{}, meta); err == nil {
-		for name, block := range dokku.ParseReport(out) {
-			domains[name] = dokku.ParseWords(block["domains app vhosts"])
-			globalDomains := dokku.ParseWords(block["domains global vhosts"])
-			if globalDomains == nil {
-				globalDomains = []string{}
-			}
-			domainReports[name] = &model.DomainsReport{AppEnabled: dokku.ParseBool(block["domains app enabled"]), GlobalEnabled: dokku.ParseBool(block["domains global enabled"]), GlobalDomains: globalDomains}
-		}
-	}
-	ssl := map[string]bool{}
-	if out, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "certs.report", map[string]any{}, meta); err == nil {
-		for name, block := range dokku.ParseReport(out) {
-			ssl[name] = dokku.ParseBool(block["ssl enabled"]) || block["ssl dir"] != "" && block["ssl dir"] != "-"
-		}
-	}
-	metaMap, _ := a.repository.Metadata(ctx)
-
 	apps := make([]model.Application, 0, len(names))
+	if len(names) == 0 {
+		return apps, nil
+	}
+	reports := loadApplicationReports(ctx, executor.Adapt(a.Exec), "", meta)
+	metaMap, _ := a.repository.Metadata(ctx)
 	for _, name := range names {
-		r := reports[name]
-		if r.Processes == nil {
-			r.Processes = []model.ProcessInfo{}
-		}
-		status := "unknown"
-		if !r.Deployed && reports[name].Processes == nil {
-			// zero value means missing report
-			if _, ok := reports[name]; !ok {
-				status = "unknown"
-			}
-		}
-		if _, ok := reports[name]; ok {
-			if !r.Deployed {
-				status = "not-deployed"
-			} else if r.Running {
-				status = "running"
-			} else {
-				status = "stopped"
-			}
-		}
-		var sslPtr *bool
-		if v, ok := ssl[name]; ok {
-			sslPtr = &v
-		}
-		dom := domains[name]
-		if dom == nil {
-			dom = []string{}
-		}
-		var report *model.ProcessReport
-		if _, ok := reports[name]; ok {
-			copy := r
-			report = &copy
-		}
-		var sslInfo *model.SSLInfo
-		if sslPtr != nil {
-			sslInfo = &model.SSLInfo{Enabled: *sslPtr, Hostnames: dom}
-		}
-		apps = append(apps, model.Application{
-			Name: name, Status: status, Deployed: r.Deployed, Running: r.Running,
-			Domains: dom, Processes: r.Processes, SSLEnabled: sslPtr, Metadata: metaMap[name], Report: report, DomainsReport: domainReports[name], SSL: sslInfo,
-		})
+		apps = append(apps, reports.application(name, metaMap[name]))
 	}
 	return apps, nil
+}
+
+// Reports are optional: a failed command must not cancel successful siblings.
+// The SSH manager enforces its shared session limit across concurrent requests.
+type applicationReports struct {
+	process, domains, certs map[string]map[string]string
+	scale                   *string
+}
+
+func loadApplicationReports(ctx context.Context, exec dokku.ExecFunc, name string, meta dokku.RequestMeta) applicationReports {
+	args := map[string]any{}
+	if name != "" {
+		args["app"] = name
+	}
+	var process, domains, certs string
+	var scale *string
+	var wg sync.WaitGroup
+	for _, report := range []struct {
+		op  string
+		out *string
+	}{{"ps.report", &process}, {"domains.report", &domains}, {"certs.report", &certs}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ctx.Err() == nil {
+				*report.out, _ = dokku.RunOp(ctx, exec, report.op, args, meta)
+			}
+		}()
+	}
+	if name != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ctx.Err() == nil {
+				if out, err := dokku.RunOpCombined(ctx, exec, "ps.scale.show", args, meta); err == nil {
+					scale = &out
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return applicationReports{process: dokku.ParseReport(process), domains: dokku.ParseReport(domains), certs: dokku.ParseReport(certs), scale: scale}
+}
+
+func (reports applicationReports) application(name string, metadata *model.AppMetadata) model.Application {
+	app := model.Application{Name: name, Status: "unknown", Domains: []string{}, Processes: []model.ProcessInfo{}, Metadata: metadata}
+	if block, ok := reports.process[name]; ok {
+		r := processReportFromBlock(block)
+		app.Report = &r
+		app.Deployed, app.Running, app.Processes = r.Deployed, r.Running, r.Processes
+		switch {
+		case !r.Deployed:
+			app.Status = "not-deployed"
+		case r.Running:
+			app.Status = "running"
+		default:
+			app.Status = "stopped"
+		}
+	}
+	if block, ok := reports.domains[name]; ok {
+		if domains := dokku.ParseWords(block["domains app vhosts"]); domains != nil {
+			app.Domains = domains
+		}
+		globalDomains := dokku.ParseWords(block["domains global vhosts"])
+		if globalDomains == nil {
+			globalDomains = []string{}
+		}
+		app.DomainsReport = &model.DomainsReport{AppEnabled: dokku.ParseBool(block["domains app enabled"]), GlobalEnabled: dokku.ParseBool(block["domains global enabled"]), GlobalDomains: globalDomains}
+	}
+	if block, ok := reports.certs[name]; ok {
+		if value := strings.ToLower(strings.TrimSpace(block["ssl enabled"])); value == "true" || value == "false" {
+			enabled := value == "true"
+			app.SSLEnabled = &enabled
+			app.SSL = certificateFromReport(block, enabled)
+		}
+	}
+	if reports.scale != nil {
+		app.Processes = parseScale(*reports.scale)
+	}
+	return app
 }
 
 func processReportFromBlock(block map[string]string) model.ProcessReport {
@@ -136,20 +157,10 @@ func (a *Applications) Get(ctx context.Context, name string, actor *model.Actor)
 	if !res.Ok {
 		return nil, &dokku.Error{Code: "NOT_FOUND", Message: "App not found"}
 	}
-	apps, err := a.List(ctx, actor)
-	if err != nil {
-		return nil, err
-	}
-	for i := range apps {
-		if apps[i].Name == name {
-			// enrich with scale
-			if out, err := dokku.RunOpCombined(ctx, executor.Adapt(a.Exec), "ps.scale.show", map[string]any{"app": name}, meta); err == nil {
-				apps[i].Processes = parseScale(out)
-			}
-			return &apps[i], nil
-		}
-	}
-	return nil, &dokku.Error{Code: "NOT_FOUND", Message: "App not found"}
+	reports := loadApplicationReports(ctx, executor.Adapt(a.Exec), name, meta)
+	metadata, _ := a.repository.MetadataForApp(ctx, name)
+	app := reports.application(name, metadata)
+	return &app, nil
 }
 
 func parseScale(text string) []model.ProcessInfo {
@@ -221,7 +232,7 @@ func (a *Applications) ListEnv(ctx context.Context, name string, actor *model.Ac
 	return vars, nil
 }
 
-func (a *Applications) SetEnv(ctx context.Context, name string, vars map[string]string, actor *model.Actor) error {
+func (a *Applications) SetEnv(ctx context.Context, name string, vars map[string]string, restart bool, actor *model.Actor) error {
 	if err := dokku.ValidateAppName(name); err != nil {
 		return &dokku.Error{Code: "VALIDATION", Message: err.Error()}
 	}
@@ -230,7 +241,7 @@ func (a *Applications) SetEnv(ctx context.Context, name string, vars map[string]
 		keys = append(keys, k)
 	}
 	_, err := WithActivity(ctx, a.activity, ActivityInput{Action: "config.set", ResourceType: "app", ResourceName: name, Actor: actor, Metadata: map[string]any{"keys": keys}}, func() (struct{}, error) {
-		_, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "config.set", map[string]any{"app": name, "vars": vars}, a.metaCtx(ctx, actor))
+		_, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "config.set", map[string]any{"app": name, "vars": vars, "restart": restart}, a.metaCtx(ctx, actor))
 		return struct{}{}, err
 	})
 	return err
@@ -303,7 +314,14 @@ func (a *Applications) EnableSSL(ctx context.Context, name string, actor *model.
 	if err := dokku.ValidateAppName(name); err != nil {
 		return &dokku.Error{Code: "VALIDATION", Message: err.Error()}
 	}
-	_, err := WithActivity(ctx, a.activity, ActivityInput{Action: "tls.enable", ResourceType: "app", ResourceName: name, Actor: actor}, func() (struct{}, error) {
+	app, err := a.Get(ctx, name, actor)
+	if err != nil {
+		return err
+	}
+	if app.SSLEnabled == nil || !app.Deployed || len(app.Domains) == 0 {
+		return &dokku.Error{Code: "VALIDATION", Message: "Deploy this app, add a domain, and confirm its TLS status before requesting a certificate"}
+	}
+	_, err = WithActivity(ctx, a.activity, ActivityInput{Action: "tls.enable", ResourceType: "app", ResourceName: name, Actor: actor}, func() (struct{}, error) {
 		_, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "letsencrypt.enable", map[string]any{"app": name}, a.metaCtx(ctx, actor))
 		return struct{}{}, err
 	})
@@ -314,7 +332,14 @@ func (a *Applications) DisableSSL(ctx context.Context, name string, actor *model
 	if err := dokku.ValidateAppName(name); err != nil {
 		return &dokku.Error{Code: "VALIDATION", Message: err.Error()}
 	}
-	_, err := WithActivity(ctx, a.activity, ActivityInput{Action: "tls.disable", ResourceType: "app", ResourceName: name, Actor: actor}, func() (struct{}, error) {
+	app, err := a.Get(ctx, name, actor)
+	if err != nil {
+		return err
+	}
+	if app.SSLEnabled == nil {
+		return &dokku.Error{Code: "VALIDATION", Message: "Confirm this app's TLS status before changing certificates"}
+	}
+	_, err = WithActivity(ctx, a.activity, ActivityInput{Action: "tls.disable", ResourceType: "app", ResourceName: name, Actor: actor}, func() (struct{}, error) {
 		_, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "letsencrypt.disable", map[string]any{"app": name}, a.metaCtx(ctx, actor))
 		return struct{}{}, err
 	})

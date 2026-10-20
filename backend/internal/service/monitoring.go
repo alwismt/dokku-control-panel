@@ -77,7 +77,7 @@ func GetActiveSystemMetrics(ctx context.Context, exec *executor.Executor) (Syste
 	}
 	res, err := exec.RunProbe(ctx, id, executor.BuildRemoteCommand("/bin/sh", []string{"-c", metricsProbe}), 25*time.Second, 512*1024)
 	if err != nil {
-		return SystemMetrics{}, &dokku.Error{Code: "EXECUTOR_UNAVAILABLE", Message: err.Error()}
+		return SystemMetrics{}, dokku.ExecutorError(err)
 	}
 	return metricsResult(res)
 }

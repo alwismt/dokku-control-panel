@@ -35,3 +35,22 @@ func TestDiscoveryFailureRedactsSecrets(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestDiscoveryDistinguishesDockerAndExecutorFailures(t *testing.T) {
+	for _, tc := range []struct{ failure, want string }{
+		{"Docker CLI was not found on this machine", "Docker CLI was not found"},
+		{"Cannot connect to the Docker daemon at unix:///local/socket. Is the docker daemon running?", "Docker daemon is unavailable for the selected context"},
+		{"permission denied while trying to connect to the Docker daemon socket", "Docker access was denied"},
+		{"Cannot connect to the configured panel executor: permission denied", "Cannot connect to the configured panel executor"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			client := New(func(context.Context, string, map[string]any, dokku.RequestMeta) (dokku.ExecResult, error) {
+				return dokku.ExecResult{Stderr: tc.failure}, nil
+			})
+			result := client.Discover(context.Background(), dokku.RequestMeta{})
+			if result.Available || !strings.HasPrefix(fmt.Sprint(result.Error), tc.want) {
+				t.Fatalf("%#v", result)
+			}
+		})
+	}
+}

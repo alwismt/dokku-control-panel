@@ -35,6 +35,49 @@ func TestLoadFromEnvDefaults(t *testing.T) {
 	if cfg.Port != 7290 || cfg.Host != "127.0.0.1" {
 		t.Fatalf("host/port: %s:%d", cfg.Host, cfg.Port)
 	}
+	if cfg.SSHMaxSessions != 10 {
+		t.Fatalf("SSH max sessions default: %d", cfg.SSHMaxSessions)
+	}
+}
+
+func TestLoadFromEnvSSHMaxSessions(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+		bad   bool
+	}{
+		{value: "", want: 10},
+		{value: "4", want: 4},
+		{value: "1", want: 1},
+		{value: "10", want: 10},
+		{value: "0", bad: true},
+		{value: "11", bad: true},
+		{value: "x", bad: true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			cfg, err := LoadFromEnv(func(key string) string {
+				switch key {
+				case "BETTER_AUTH_SECRET":
+					return "01234567890123456789012345678901"
+				case "SSH_MAX_SESSIONS":
+					return tc.value
+				}
+				return ""
+			})
+			if tc.bad {
+				if err == nil {
+					t.Fatal("expected invalid SSH_MAX_SESSIONS error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.SSHMaxSessions != tc.want {
+				t.Fatalf("got SSH_MAX_SESSIONS %d, want %d", cfg.SSHMaxSessions, tc.want)
+			}
+		})
+	}
 }
 
 func TestLoadMissingDotEnvOK(t *testing.T) {

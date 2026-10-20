@@ -22,24 +22,57 @@ type SSHManager struct {
 	keepalive, heartbeatTimeout, idleTimeout time.Duration
 	closed                                   bool
 	detectTimeout                            time.Duration
+	maxSessions                              int
 }
 type sshEntry struct {
-	fingerprint [32]byte
-	ready       chan struct{}
-	client      *ssh.Client
-	err         error
-	ctx         context.Context
-	cancel      context.CancelFunc
-	slots, logs chan struct{}
-	active      int
-	lastUsed    time.Time
-	retired     bool
-	mode        CommandMode
+	fingerprint   [32]byte
+	ready         chan struct{}
+	client        *ssh.Client
+	err           error
+	ctx           context.Context
+	cancel        context.CancelFunc
+	slots, logs   chan struct{}
+	active        int
+	lastUsed      time.Time
+	retired       bool
+	mode          CommandMode
+	statsMu       sync.Mutex
+	waiting       int
+	lastQueueWait time.Duration
 }
 
-func NewSSHManager() *SSHManager {
+// SessionStats describes current SSH command-channel pressure for one connection.
+type SessionStats struct {
+	Limit           int   `json:"limit"`
+	Active          int   `json:"active"`
+	Waiting         int   `json:"waiting"`
+	LastQueueWaitMs int64 `json:"lastQueueWaitMs"`
+}
+
+func NewSSHManager(limits ...int) *SSHManager {
+	maxSessions := 10
+	if len(limits) > 0 && limits[0] >= 1 && limits[0] <= 10 {
+		maxSessions = limits[0]
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &SSHManager{entries: map[string]*sshEntry{}, ctx: ctx, cancel: cancel, dial: dialSSH, keepalive: 30 * time.Second, heartbeatTimeout: 10 * time.Second, idleTimeout: 5 * time.Minute, detectTimeout: 5 * time.Second}
+	return &SSHManager{entries: map[string]*sshEntry{}, ctx: ctx, cancel: cancel, dial: dialSSH, keepalive: 30 * time.Second, heartbeatTimeout: 10 * time.Second, idleTimeout: 5 * time.Minute, detectTimeout: 5 * time.Second, maxSessions: maxSessions}
+}
+
+// SessionStats returns a snapshot for an established SSH connection without exposing credentials.
+func (m *SSHManager) SessionStats(id string) SessionStats {
+	m.mu.Lock()
+	e := m.entries[id]
+	limit := m.maxSessions
+	if e == nil {
+		m.mu.Unlock()
+		return SessionStats{Limit: limit}
+	}
+	active := e.active
+	m.mu.Unlock()
+
+	e.statsMu.Lock()
+	defer e.statsMu.Unlock()
+	return SessionStats{Limit: limit, Active: active, Waiting: e.waiting, LastQueueWaitMs: e.lastQueueWait.Milliseconds()}
 }
 func targetFingerprint(target Target) [32]byte {
 	b, _ := json.Marshal([]any{target.Host, target.Port, target.Username, target.Password, target.PrivateKey, target.Passphrase, target.Identity, target.DetectCommandMode})
@@ -65,7 +98,7 @@ func (m *SSHManager) entry(id string, target Target) (*sshEntry, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
-	e := &sshEntry{fingerprint: fp, ready: make(chan struct{}), ctx: ctx, cancel: cancel, slots: make(chan struct{}, 6), logs: make(chan struct{}, 2), lastUsed: time.Now()}
+	e := &sshEntry{fingerprint: fp, ready: make(chan struct{}), ctx: ctx, cancel: cancel, slots: make(chan struct{}, m.maxSessions), logs: make(chan struct{}, 2), lastUsed: time.Now()}
 	m.entries[id] = e
 	go func() {
 		client, err := m.dial(ctx, target)
@@ -193,7 +226,7 @@ func (m *SSHManager) sessionEntry(ctx context.Context, id string, target Target,
 				continue
 			}
 		}
-		if err := takeSlot(ctx, e, e.slots); err != nil {
+		if err := takeCommandSlot(ctx, e); err != nil {
 			if continuous {
 				<-e.logs
 			}
@@ -257,6 +290,37 @@ func (m *SSHManager) sessionEntry(ctx context.Context, id string, target Target,
 		}
 	}
 	return nil, nil, nil, fmt.Errorf("SSH session unavailable")
+}
+
+func takeCommandSlot(ctx context.Context, e *sshEntry) error {
+	started := time.Now()
+	select {
+	case e.slots <- struct{}{}:
+		e.statsMu.Lock()
+		e.lastQueueWait = time.Since(started)
+		e.statsMu.Unlock()
+		return nil
+	default:
+	}
+	e.statsMu.Lock()
+	e.waiting++
+	e.statsMu.Unlock()
+	defer func() {
+		e.statsMu.Lock()
+		e.waiting--
+		e.statsMu.Unlock()
+	}()
+	select {
+	case e.slots <- struct{}{}:
+		e.statsMu.Lock()
+		e.lastQueueWait = time.Since(started)
+		e.statsMu.Unlock()
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.ctx.Done():
+		return fmt.Errorf("SSH connection closed")
+	}
 }
 func (m *SSHManager) Forget(id string) {
 	m.mu.Lock()

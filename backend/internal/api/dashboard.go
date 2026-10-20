@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
 	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
@@ -36,9 +37,24 @@ func (s *Server) serverStatus(w http.ResponseWriter, r *http.Request, sess *mode
 		"capabilities": map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false, "hostShell": false},
 		"plugins":      []any{}, "error": nil,
 		"sshCommandMode": nil,
+		"sshResponseMs":  nil,
+		"sshCheckedAt":   nil,
+		"sshSessions":    nil,
+	}
+	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if s.Executor.Mode(activeID) == "ssh" {
+		server["sshCheckedAt"] = checkedAt
+		server["sshSessions"] = s.Executor.SSHSessionStats(activeID)
 	}
 	meta := dokku.RequestMeta{Actor: actor.Email, ServerID: activeID}
-	if out, err := dokku.RunOp(r.Context(), executor.Adapt(s.Executor), "version", map[string]any{}, meta); err == nil {
+	probeStarted := time.Now()
+	out, versionErr := dokku.RunOp(r.Context(), executor.Adapt(s.Executor), "version", map[string]any{}, meta)
+	if s.Executor.Mode(activeID) == "ssh" {
+		responseMs := time.Since(probeStarted).Milliseconds()
+		server["sshResponseMs"] = responseMs
+		server["sshSessions"] = s.Executor.SSHSessionStats(activeID)
+	}
+	if versionErr == nil {
 		ver := dokku.ParseVersion(out)
 		caps := map[string]bool{"letsencrypt": false, "postgres": false, "redis": false, "mysql": false, "mariadb": false, "hostShell": true}
 		var commandMode any
@@ -66,9 +82,18 @@ func (s *Server) serverStatus(w http.ResponseWriter, r *http.Request, sess *mode
 				}
 			}
 		}
-		server = map[string]any{"connected": true, "fixtures": s.Executor.Mode(activeID) == "fixtures", "dokkuVersion": ver, "capabilities": caps, "plugins": plugins, "error": nil, "sshCommandMode": commandMode}
+		server["connected"] = true
+		server["fixtures"] = s.Executor.Mode(activeID) == "fixtures"
+		server["dokkuVersion"] = ver
+		server["capabilities"] = caps
+		server["plugins"] = plugins
+		server["error"] = nil
+		server["sshCommandMode"] = commandMode
+		if s.Executor.Mode(activeID) == "ssh" {
+			server["sshSessions"] = s.Executor.SSHSessionStats(activeID)
+		}
 	} else {
-		server["error"] = security.SafeErrorMessage(err, "Could not query the Dokku server")
+		server["error"] = security.SafeErrorMessage(versionErr, "Could not query the Dokku server")
 	}
 	httpx.WriteJSON(w, http.StatusOK, server)
 }

@@ -146,6 +146,9 @@ export interface ServiceDetailResponse {
 export interface ServerStatus {
 	connected: boolean | null;
 	sshCommandMode: 'shell' | 'dokku' | null;
+	sshResponseMs: number | null;
+	sshCheckedAt: string | null;
+	sshSessions: { limit: number; active: number; waiting: number; lastQueueWaitMs: number } | null;
 	fixtures: boolean;
 	dokkuVersion: string | null;
 	error: string | null;

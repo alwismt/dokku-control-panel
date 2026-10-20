@@ -66,6 +66,9 @@ func TestSelectedServerStatusAndUnavailableData(t *testing.T) {
 	if status["connected"] != false || status["fixtures"] != false || !strings.Contains(status["error"].(string), "SSH") {
 		t.Fatal(status)
 	}
+	if status["sshResponseMs"] == nil || status["sshCheckedAt"] == nil || status["sshSessions"].(map[string]any)["limit"] != float64(10) {
+		t.Fatalf("SSH diagnostics missing on failed probe: %#v", status)
+	}
 	before := resolved
 	servers := get("/api/servers", "remote")
 	if resolved != before {

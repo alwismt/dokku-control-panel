@@ -186,6 +186,10 @@
 							<span class="rounded-md border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
 								Dokku commands only
 							</span>
+						{:else if active && data.server.sshCommandMode === 'shell'}
+							<span class="rounded-md border px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
+								Shell and Dokku commands
+							</span>
 						{/if}
 						{#if active}
 							<StatusBadge
@@ -206,6 +210,26 @@
 					<Card.Description class="mt-1 truncate font-mono text-xs">
 						{remote.username}@{remote.host}:{remote.port}
 					</Card.Description>
+					{#if active}
+						<div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[0.6875rem] text-muted-foreground">
+							<span>
+								SSH response:
+								{data.server.sshResponseMs === null
+									? 'not available'
+									: `${data.server.sshResponseMs} ms`}
+								{#if data.server.sshCheckedAt}
+									· checked {timeAgo(data.server.sshCheckedAt)}
+								{/if}
+							</span>
+							{#if data.server.sshSessions}
+								<span>
+									SSH sessions: {data.server.sshSessions.active}/{data.server.sshSessions.limit} active
+									· {data.server.sshSessions.waiting} waiting · last queue {data.server.sshSessions
+										.lastQueueWaitMs} ms
+								</span>
+							{/if}
+						</div>
+					{/if}
 				</div>
 				<div class="flex shrink-0 items-center gap-2">
 					{#if active}

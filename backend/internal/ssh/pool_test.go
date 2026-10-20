@@ -64,6 +64,37 @@ func TestPoolSharesHandshakeAndIsolatesCancellation(t *testing.T) {
 	}
 }
 func TestPoolLimitsSessionsAndNeverReplaysDispatchedCommand(t *testing.T) {
+	t.Run("default ten sessions and queue stats", func(t *testing.T) {
+		testPoolCapacity(t, NewSSHManager(), 10, 12)
+	})
+	t.Run("configured six session limit", func(t *testing.T) {
+		testPoolCapacity(t, NewSSHManager(6), 6, 8)
+	})
+	t.Run("configured lower session limit", func(t *testing.T) {
+		testPoolCapacity(t, NewSSHManager(4), 4, 8)
+	})
+
+	var executions atomic.Int32
+	target := sshTestTarget(t, func(command string, ch ssh.Channel) {
+		executions.Add(1)
+		if command == "disconnect" {
+			ch.Close()
+			return
+		}
+		testkit.SSHExit(ch, 0)
+	})
+	m := NewSSHManager()
+	defer m.Close()
+	before := executions.Load()
+	res := m.Run(context.Background(), "server", target, "disconnect", time.Second, 1024)
+	if res.Ok || executions.Load() != before+1 {
+		t.Fatal("dispatched command was replayed")
+	}
+}
+
+func testPoolCapacity(t *testing.T, m *SSHManager, limit, workers int) {
+	t.Helper()
+	defer m.Close()
 	var running, peak, executions atomic.Int32
 	release := make(chan struct{})
 	target := sshTestTarget(t, func(command string, ch ssh.Channel) {
@@ -79,26 +110,28 @@ func TestPoolLimitsSessionsAndNeverReplaysDispatchedCommand(t *testing.T) {
 		<-release
 		testkit.SSHExit(ch, 0)
 	})
-	m := NewSSHManager()
-	defer m.Close()
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() { defer wg.Done(); m.Run(context.Background(), "server", target, "hold", 2*time.Second, 1024) }()
 	}
 	deadline := time.Now().Add(time.Second)
-	for peak.Load() < 6 && time.Now().Before(deadline) {
+	for (peak.Load() < int32(limit) || m.SessionStats("server").Waiting < workers-limit) && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if peak.Load() != 6 {
+	if peak.Load() != int32(limit) {
 		t.Fatalf("session limit incorrect: %d", peak.Load())
 	}
+	stats := m.SessionStats("server")
+	if stats.Limit != limit || stats.Active != limit || stats.Waiting != workers-limit {
+		t.Fatalf("unexpected session stats: %#v", stats)
+	}
+	// Keep the waiters blocked long enough for the millisecond diagnostic to register.
+	time.Sleep(5 * time.Millisecond)
 	close(release)
 	wg.Wait()
-	before := executions.Load()
-	res := m.Run(context.Background(), "server", target, "disconnect", time.Second, 1024)
-	if res.Ok || executions.Load() != before+1 {
-		t.Fatal("dispatched command was replayed")
+	if stats := m.SessionStats("server"); stats.LastQueueWaitMs < 1 {
+		t.Fatalf("expected recorded queue wait, got %#v", stats)
 	}
 }
 func TestPoolReconfigurationIdleAndShutdown(t *testing.T) {

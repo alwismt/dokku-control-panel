@@ -80,12 +80,18 @@ INSERT INTO session(id,token,user_id,expires_at,updated_at) VALUES('s','mode-tes
 			}
 			w := call("/api/server/status", server.ID)
 			var status struct {
-				Connected      bool
-				SSHCommandMode string
-				Capabilities   map[string]bool
+				Connected      bool            `json:"connected"`
+				SSHCommandMode string          `json:"sshCommandMode"`
+				Capabilities   map[string]bool `json:"capabilities"`
+				SSHResponseMs  *int64          `json:"sshResponseMs"`
+				SSHCheckedAt   string          `json:"sshCheckedAt"`
+				SSHSessions    map[string]any  `json:"sshSessions"`
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || !status.Connected || status.SSHCommandMode != mode || status.Capabilities["hostShell"] == restricted {
 				t.Fatalf("incorrect connection status %d %s %v", w.Code, w.Body.String(), err)
+			}
+			if status.SSHResponseMs == nil || *status.SSHResponseMs < 0 || status.SSHCheckedAt == "" || status.SSHSessions["limit"] != float64(10) {
+				t.Fatalf("missing SSH diagnostics: %s", w.Body.String())
 			}
 			w = call("/api/system/metrics", server.ID)
 			var metrics httpx.Settled[service.SystemMetrics]

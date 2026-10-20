@@ -17,6 +17,7 @@ type Config struct {
 	BetterAuthSecret string
 	DokkuBin         string
 	ExecutorSocket   string
+	SSHMaxSessions   int
 	SetupTokenFile   string
 	UseFixtures      bool
 	Host             string
@@ -42,6 +43,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		SetupTokenFile: strings.TrimSpace(getenv("SETUP_TOKEN_FILE")),
 		Host:           strings.TrimSpace(getenv("HOST")),
 		Port:           7290,
+		SSHMaxSessions: 10,
 		UseFixtures:    strings.EqualFold(strings.TrimSpace(getenv("USE_FIXTURES")), "true"),
 	}
 	cfg.BetterAuthSecret = getenv("BETTER_AUTH_SECRET")
@@ -59,6 +61,13 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	}
 	if cfg.SetupTokenFile == "" {
 		cfg.SetupTokenFile = filepath.Join("data", "setup.token")
+	}
+	if raw := strings.TrimSpace(getenv("SSH_MAX_SESSIONS")); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > 10 {
+			return cfg, errors.New("SSH_MAX_SESSIONS must be an integer from 1 to 10")
+		}
+		cfg.SSHMaxSessions = limit
 	}
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"

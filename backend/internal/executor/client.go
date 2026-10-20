@@ -23,11 +23,19 @@ type Executor struct {
 }
 
 func New(cfg config.Config) *Executor {
-	e := &Executor{Config: cfg, runner: NewRunner(cfg.DokkuBin), SSH: sshtransport.NewSSHManager()}
+	maxSessions := cfg.SSHMaxSessions
+	if maxSessions == 0 {
+		maxSessions = 10
+	}
+	e := &Executor{Config: cfg, runner: NewRunner(cfg.DokkuBin), SSH: sshtransport.NewSSHManager(maxSessions)}
 	if cfg.UseFixtures && os.Getenv("NODE_ENV") != "production" {
 		e.fixtures = NewFixtureExecutor()
 	}
 	return e
+}
+
+func (e *Executor) SSHSessionStats(serverID string) sshtransport.SessionStats {
+	return e.SSH.SessionStats(serverID)
 }
 func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, meta RequestMeta) (ExecResult, error) {
 	built, err := BuildOperation(op, args)

@@ -80,6 +80,9 @@ export const invalidate = (tag: string) => refreshResources(tag);
 export const checkingServer: ServerStatus = {
 	connected: null,
 	sshCommandMode: null,
+	sshResponseMs: null,
+	sshCheckedAt: null,
+	sshSessions: null,
 	fixtures: false,
 	dokkuVersion: null,
 	error: null,

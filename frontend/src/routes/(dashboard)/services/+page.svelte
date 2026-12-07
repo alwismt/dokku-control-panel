@@ -3,7 +3,7 @@
 	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
 	import { okSettled, failSettled } from '#lib/api/settle.ts';
 
-	import { invalidateAll } from '#lib/api/resource.svelte.ts';
+	import { refreshResources } from '#lib/api/resource.svelte.ts';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import EmptyState from '#lib/components/shared/EmptyState.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
@@ -48,7 +48,7 @@
 	async function refresh() {
 		refreshing = true;
 		try {
-			await invalidateAll();
+			await refreshResources('services:list', true);
 		} finally {
 			refreshing = false;
 		}
@@ -100,6 +100,15 @@
 		</Button>
 	{/snippet}
 </PageHeader>
+
+{#if routeData.listResource.error && routeData.listResource.value}
+	<p
+		role="status"
+		class="rounded-lg border border-warning/30 bg-warning/5 px-4 py-2 text-sm text-muted-foreground"
+	>
+		Could not refresh services. Showing the last loaded results.
+	</p>
+{/if}
 
 <div class="relative sm:w-72">
 	<SearchIcon

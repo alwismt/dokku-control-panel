@@ -2,16 +2,19 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
 	"github.com/alwismt/dokku-control-panel/backend/internal/httpx"
 	"github.com/alwismt/dokku-control-panel/backend/internal/model"
 	"github.com/alwismt/dokku-control-panel/backend/internal/repo"
+	"github.com/alwismt/dokku-control-panel/backend/internal/security"
 	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
 )
 
@@ -27,6 +30,58 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request, sess *model.Se
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"apps": apps, "jobs": jobs})
+}
+
+func (s *Server) listAppsProgress(w http.ResponseWriter, r *http.Request, sess *model.Session) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	stream := httpx.NewSSEWriter(w, flusher)
+	stream.Event("stage", map[string]string{"id": "connecting", "message": "Connecting to Dokku…"})
+
+	apps, err := s.Apps.ListWithStages(r.Context(), s.actor(sess), func(stage string) {
+		message := "Fetching application list…"
+		if stage == "reports" {
+			message = "Loading application reports…"
+		}
+		stream.Event("stage", map[string]string{"id": stage, "message": message})
+	}, func(apps []model.Application) {
+		stream.Event("partial", map[string]any{"apps": apps, "jobs": []any{}})
+	}, func(apps []model.Application) {
+		stream.Event("partial", map[string]any{"apps": apps, "jobs": []any{}})
+	})
+	if err != nil {
+		if r.Context().Err() == nil {
+			stream.Event("error", safeProgressError(err, "Could not load applications"))
+		}
+		return
+	}
+	jobs, err := s.Jobs.ListActive(r.Context(), serverctx.ServerID(r.Context()))
+	if err != nil {
+		if r.Context().Err() == nil {
+			stream.Event("error", safeProgressError(err, "Could not load applications"))
+		}
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	stream.Event("result", map[string]any{"apps": apps, "jobs": jobs})
+}
+
+func safeProgressError(err error, fallback string) map[string]string {
+	result := map[string]string{"message": security.SafeErrorMessage(err, fallback)}
+	var dokkuErr *dokku.Error
+	if errors.As(err, &dokkuErr) && dokkuErr.Code != "" {
+		result["code"] = dokkuErr.Code
+	}
+	return result
 }
 
 func (s *Server) createApp(w http.ResponseWriter, r *http.Request, sess *model.Session) {
@@ -132,6 +187,92 @@ func (s *Server) appOverview(w http.ResponseWriter, r *http.Request, sess *model
 			return nil, &dokku.Error{Code: "UNSUPPORTED", Message: "Infrastructure relationship discovery is not available"}
 		}),
 	})
+}
+
+func (s *Server) appOverviewProgress(w http.ResponseWriter, r *http.Request, sess *model.Session) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	stream := httpx.NewSSEWriter(w, flusher)
+	stream.Event("stage", map[string]string{"id": "overview", "message": "Loading overview sections…"})
+
+	name := r.PathValue("name")
+	actor := s.actor(sess)
+	type section struct {
+		key   string
+		value any
+	}
+	results := make(chan section, 4)
+	var workers sync.WaitGroup
+	workers.Add(4)
+	go func() {
+		defer workers.Done()
+		results <- section{key: "deployments", value: httpx.Settle(func() ([]map[string]any, error) {
+			return s.Apps.ListDeployments(r.Context(), name, 5)
+		})}
+	}()
+	go func() {
+		defer workers.Done()
+		results <- section{key: "activity", value: httpx.Settle(func() ([]model.ActivityEntry, error) {
+			return s.Activity.List(r.Context(), repo.ListActivityOptions{ResourceType: "app", ResourceName: name, Limit: 5})
+		})}
+	}()
+	go func() {
+		defer workers.Done()
+		results <- section{key: "linked", value: httpx.Settle(func() ([]map[string]any, error) {
+			servicesList, err := s.Stores.List(r.Context(), actor)
+			if err != nil {
+				return nil, err
+			}
+			var linked []map[string]any
+			for _, svc := range servicesList {
+				if r.Context().Err() != nil {
+					return nil, r.Context().Err()
+				}
+				info, err := s.Stores.Get(r.Context(), svc.Plugin, svc.Name, actor)
+				if err != nil {
+					continue
+				}
+				for _, linkedApp := range info.Links {
+					if linkedApp == name {
+						linked = append(linked, map[string]any{"plugin": info.Plugin, "name": info.Name, "status": info.Status, "version": info.Version})
+					}
+				}
+			}
+			if linked == nil {
+				linked = []map[string]any{}
+			}
+			return linked, nil
+		})}
+	}()
+	go func() {
+		defer workers.Done()
+		results <- section{key: "infrastructure", value: httpx.Settle(func() (map[string]any, error) {
+			return nil, &dokku.Error{Code: "UNSUPPORTED", Message: "Infrastructure relationship discovery is not available"}
+		})}
+	}()
+	go func() {
+		workers.Wait()
+		close(results)
+	}()
+
+	overview := make(map[string]any, 4)
+	for result := range results {
+		if r.Context().Err() != nil {
+			return
+		}
+		overview[result.key] = result.value
+		stream.Event("partial", map[string]any{result.key: result.value})
+	}
+	if r.Context().Err() == nil {
+		stream.Event("result", overview)
+	}
 }
 
 func (s *Server) appActivity(w http.ResponseWriter, r *http.Request, sess *model.Session) {

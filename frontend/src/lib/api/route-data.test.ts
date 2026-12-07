@@ -73,7 +73,11 @@ describe('backend data reaching the SPA', () => {
 		const result = await loadApps({
 			url: new URL('http://panel.test/apps?job=completed'),
 			parent: async () => ({ activeServer: { id: 'remote' } }),
-			fetch: vi.fn().mockResolvedValue(new Response(JSON.stringify({ apps: [], jobs: [] })))
+			fetch: vi.fn().mockResolvedValue(
+				new Response('event: result\ndata: {"apps":[],"jobs":[]}\n\n', {
+					headers: { 'content-type': 'text/event-stream' }
+				})
+			)
 		} as never);
 		expect(result?.jobId).toBe('completed');
 		expect(result).toBeDefined();

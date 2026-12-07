@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { withConnection } from '#lib/api/resource.svelte.ts';
-	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
 
 	import { page } from '$app/state';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
@@ -56,8 +55,6 @@
 		return tab.segment ? path === href || path.startsWith(`${href}/`) : path === href;
 	}
 </script>
-
-<ResourceLifecycle resources={[resource]} />
 
 <svelte:head><title>{title} · Services · Dokku Control Panel</title></svelte:head>
 

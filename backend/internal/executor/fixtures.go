@@ -153,14 +153,20 @@ func (f *FixtureExecutor) Run(op string, args map[string]any) ExecResult {
 		}
 		return ok(b.String())
 	case "domains.add":
-		app := f.apps[appName]
+		app, exists := f.apps[appName]
+		if !exists {
+			return fail(1, " !     App "+appName+" does not exist")
+		}
 		if ds, ok := args["domains"].([]string); ok {
 			app.domains = append(app.domains, ds...)
 		}
 		f.apps[appName] = app
 		return ok("")
 	case "domains.remove":
-		app := f.apps[appName]
+		app, exists := f.apps[appName]
+		if !exists {
+			return fail(1, " !     App "+appName+" does not exist")
+		}
 		remove := map[string]bool{}
 		if ds, ok := args["domains"].([]string); ok {
 			for _, d := range ds {

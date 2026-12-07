@@ -1,31 +1,50 @@
 import type { PageLoad } from './$types';
-import { apiGet } from '#lib/api/client.ts';
-import { RemoteResource } from '#lib/api/resource.svelte.ts';
+import { apiGet, apiGetProgress } from '#lib/api/client.ts';
+import { cachedResource } from '#lib/api/resource.svelte.ts';
 import { settleCall } from '#lib/api/settle.ts';
-import type { Application, ServiceInfo, ActivityEntry, SystemMetrics } from '#lib/api/types.ts';
+import type {
+	Application,
+	ServiceListItem,
+	OperationJobSnapshot,
+	ActivityEntry,
+	SystemMetrics
+} from '#lib/api/types.ts';
 import type { Settled } from '#lib/api/client.ts';
 export const load: PageLoad = async ({ fetch, parent }) => {
 	const { activeServer } = await parent();
 	return {
-		appsResource: new RemoteResource(activeServer.id + ':apps', (signal) =>
-			settleCall(
-				async () => (await apiGet<{ apps: Application[] }>('/api/apps', fetch, signal)).apps
-			)
+		appsResource: cachedResource<{ apps: Application[]; jobs: OperationJobSnapshot[] }>(
+			activeServer.id + ':apps',
+			(signal, onProgress, onPartial) =>
+				apiGetProgress<{ apps: Application[]; jobs: OperationJobSnapshot[] }>(
+					'/api/apps/progress',
+					fetch,
+					signal,
+					onProgress,
+					onPartial
+				),
+			['apps:list']
 		),
-		servicesResource: new RemoteResource(activeServer.id + ':services', (signal) =>
-			settleCall(
-				async () =>
-					(await apiGet<{ services: ServiceInfo[] }>('/api/services', fetch, signal)).services
-			)
+		servicesResource: cachedResource<{ services: ServiceListItem[]; jobs: OperationJobSnapshot[] }>(
+			activeServer.id + ':services',
+			(signal, onProgress, onPartial) =>
+				apiGetProgress<{ services: ServiceListItem[]; jobs: OperationJobSnapshot[] }>(
+					'/api/services/progress',
+					fetch,
+					signal,
+					onProgress,
+					onPartial
+				),
+			['services:list']
 		),
-		activityResource: new RemoteResource(activeServer.id + ':activity', (signal) =>
+		activityResource: cachedResource(activeServer.id + ':activity', (signal) =>
 			settleCall(
 				async () =>
 					(await apiGet<{ activity: ActivityEntry[] }>('/api/activity?limit=10', fetch, signal))
 						.activity
 			)
 		),
-		metricsResource: new RemoteResource(activeServer.id + ':metrics', (signal) =>
+		metricsResource: cachedResource(activeServer.id + ':metrics', (signal) =>
 			apiGet<Settled<SystemMetrics>>('/api/system/metrics', fetch, signal)
 		)
 	};

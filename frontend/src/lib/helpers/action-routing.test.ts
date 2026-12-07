@@ -31,6 +31,20 @@ describe('Go action routing', () => {
 			'/api/apps/web/processes/scale'
 		);
 	});
+	it('serializes the domain form as a string array for the Go API', () => {
+		for (const [value, domains] of [
+			['app.example.com', ['app.example.com']],
+			['app.example.com, www.example.com', ['app.example.com', 'www.example.com']],
+			['app.example.com\twww.example.com', ['app.example.com', 'www.example.com']],
+			['*.example.com', ['*.example.com']]
+		] as const) {
+			expect(resolveAction('?/add', { domains: value }, '/apps/web/domains')).toEqual({
+				path: '/api/apps/web/domains/add',
+				method: 'POST',
+				body: { domains: [...domains] }
+			});
+		}
+	});
 	it('sends the typed deletion confirmation using the API field', () => {
 		expect(resolveAction('/apps?/startDestroy', { name: 'web', confirmName: 'web' })).toEqual({
 			path: '/api/apps/web',

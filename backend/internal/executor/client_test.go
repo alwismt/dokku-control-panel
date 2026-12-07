@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,25 @@ import (
 	"time"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
+	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
 )
+
+func TestInvalidExecutorArgumentsAreValidationErrors(t *testing.T) {
+	e := New(config.Config{UseFixtures: true})
+	defer e.Close()
+	_, err := e.Execute(context.Background(), "domains.add", map[string]any{
+		"app": "fresh-app", "domains": []string{"https://bad.example.test"},
+	}, RequestMeta{ServerID: "local"})
+	var de *dokku.Error
+	if !errors.As(err, &de) || de.Code != "VALIDATION" || dokku.HTTPStatus(de) != 400 {
+		t.Fatalf("invalid argument error = %#v, want HTTP 400 validation error", err)
+	}
+
+	_, err = e.OpenStream("docker.logs.follow", map[string]any{"container": "../invalid"}, StreamHandlers{}, RequestMeta{ServerID: "local"})
+	if !errors.As(err, &de) || de.Code != "VALIDATION" || dokku.HTTPStatus(de) != 400 {
+		t.Fatalf("invalid stream argument error = %#v, want HTTP 400 validation error", err)
+	}
+}
 
 func TestLocalDockerUsesPATHAndConnectionSettings(t *testing.T) {
 	for _, location := range []string{"usr/bin", "usr/local/bin", "opt/homebrew/bin", ".docker/bin"} {

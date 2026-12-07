@@ -59,6 +59,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/system/status", s.withAdmin(s.systemStatus))
 
 	mux.HandleFunc("GET /api/apps", s.withAdmin(s.listApps))
+	mux.HandleFunc("GET /api/apps/progress", s.withAdmin(s.listAppsProgress))
 	mux.HandleFunc("POST /api/apps", s.withAdmin(s.createApp))
 	mux.HandleFunc("GET /api/apps/{name}", s.withAdmin(s.getApp))
 	mux.HandleFunc("DELETE /api/apps/{name}", s.withAdmin(s.destroyApp))
@@ -67,6 +68,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/apps/{name}/stop", s.withAdmin(s.appAction("stop")))
 	mux.HandleFunc("POST /api/apps/{name}/rebuild", s.withAdmin(s.appAction("rebuild")))
 	mux.HandleFunc("GET /api/apps/{name}/overview", s.withAdmin(s.appOverview))
+	mux.HandleFunc("GET /api/apps/{name}/overview/progress", s.withAdmin(s.appOverviewProgress))
 	mux.HandleFunc("GET /api/apps/{name}/activity", s.withAdmin(s.appActivity))
 	mux.HandleFunc("GET /api/apps/{name}/env", s.withAdmin(s.appEnv))
 	mux.HandleFunc("POST /api/apps/{name}/env/set", s.withAdmin(s.appEnvSet))
@@ -84,6 +86,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/apps/{name}/logs", s.withAdmin(s.appLogsSSE))
 
 	mux.HandleFunc("GET /api/services", s.withAdmin(s.listServices))
+	mux.HandleFunc("GET /api/services/progress", s.withAdmin(s.listServicesProgress))
 	mux.HandleFunc("POST /api/services", s.withAdmin(s.provisionService))
 	mux.HandleFunc("GET /api/services/{type}/{name}", s.withAdmin(s.getService))
 	mux.HandleFunc("DELETE /api/services/{type}/{name}", s.withAdmin(s.destroyService))

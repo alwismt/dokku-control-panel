@@ -90,6 +90,9 @@ export function resolveAction(
 				saveMetadata: `/api/apps/${encodeURIComponent(name)}/metadata`
 			};
 			if (map[action]) {
+				if (action === 'add' && fields.domains !== undefined) {
+					body.domains = fields.domains.split(/[\s,]+/).filter(Boolean);
+				}
 				const method = action === 'saveMetadata' ? 'PUT' : 'POST';
 				return { path: map[action], method, body };
 			}

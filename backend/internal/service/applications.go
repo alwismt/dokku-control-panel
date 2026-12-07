@@ -29,7 +29,20 @@ func (a *Applications) metaCtx(ctx context.Context, actor *model.Actor) dokku.Re
 }
 
 func (a *Applications) List(ctx context.Context, actor *model.Actor) ([]model.Application, error) {
+	return a.ListWithProgress(ctx, actor, nil)
+}
+
+// ListWithProgress reports safe, coarse-grained stages without exposing Dokku output.
+func (a *Applications) ListWithProgress(ctx context.Context, actor *model.Actor, progress func(string)) ([]model.Application, error) {
+	return a.ListWithStages(ctx, actor, progress, nil, nil)
+}
+
+// ListWithStages reports app names as soon as apps:list returns, before optional reports finish.
+func (a *Applications) ListWithStages(ctx context.Context, actor *model.Actor, progress func(string), namesReady func([]model.Application), reportsReady func([]model.Application)) ([]model.Application, error) {
 	meta := a.metaCtx(ctx, actor)
+	if progress != nil {
+		progress("app-list")
+	}
 	stdout, err := dokku.RunOp(ctx, executor.Adapt(a.Exec), "apps.list", map[string]any{}, meta)
 	if err != nil {
 		return nil, err
@@ -38,15 +51,38 @@ func (a *Applications) List(ctx context.Context, actor *model.Actor) ([]model.Ap
 	sort.Strings(names)
 
 	apps := make([]model.Application, 0, len(names))
+	for _, name := range names {
+		apps = append(apps, model.Application{Name: name, Status: "unknown", Domains: []string{}, Processes: []model.ProcessInfo{}})
+	}
+	if namesReady != nil {
+		namesReady(apps)
+	}
 	if len(names) == 0 {
 		return apps, nil
 	}
-	reports := loadApplicationReports(ctx, executor.Adapt(a.Exec), "", meta)
-	metaMap, _ := a.repository.Metadata(ctx)
-	for _, name := range names {
-		apps = append(apps, reports.application(name, metaMap[name]))
+	if progress != nil {
+		progress("reports")
 	}
+	reports := loadApplicationReportsWithProgress(ctx, executor.Adapt(a.Exec), "", meta, func(reports applicationReports) {
+		if reportsReady != nil {
+			reportsReady(applicationsFromReports(names, reports, nil))
+		}
+	})
+	metaMap, _ := a.repository.Metadata(ctx)
+	apps = applicationsFromReports(names, reports, metaMap)
 	return apps, nil
+}
+
+func applicationsFromReports(names []string, reports applicationReports, metadata map[string]*model.AppMetadata) []model.Application {
+	apps := make([]model.Application, 0, len(names))
+	for _, name := range names {
+		var meta *model.AppMetadata
+		if metadata != nil {
+			meta = metadata[name]
+		}
+		apps = append(apps, reports.application(name, meta))
+	}
+	return apps
 }
 
 // Reports are optional: a failed command must not cancel successful siblings.
@@ -57,38 +93,63 @@ type applicationReports struct {
 }
 
 func loadApplicationReports(ctx context.Context, exec dokku.ExecFunc, name string, meta dokku.RequestMeta) applicationReports {
+	return loadApplicationReportsWithProgress(ctx, exec, name, meta, nil)
+}
+
+func loadApplicationReportsWithProgress(ctx context.Context, exec dokku.ExecFunc, name string, meta dokku.RequestMeta, progress func(applicationReports)) applicationReports {
 	args := map[string]any{}
 	if name != "" {
 		args["app"] = name
 	}
-	var process, domains, certs string
-	var scale *string
+	type reportResult struct {
+		key, value string
+		err        error
+	}
+	results := make(chan reportResult, 4)
 	var wg sync.WaitGroup
-	for _, report := range []struct {
-		op  string
-		out *string
-	}{{"ps.report", &process}, {"domains.report", &domains}, {"certs.report", &certs}} {
+	for _, report := range []struct{ op, key string }{{"ps.report", "process"}, {"domains.report", "domains"}, {"certs.report", "certs"}} {
+		report := report
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if ctx.Err() == nil {
-				*report.out, _ = dokku.RunOp(ctx, exec, report.op, args, meta)
+			if ctx.Err() != nil {
+				return
 			}
+			out, err := dokku.RunOp(ctx, exec, report.op, args, meta)
+			results <- reportResult{key: report.key, value: out, err: err}
 		}()
 	}
 	if name != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if ctx.Err() == nil {
-				if out, err := dokku.RunOpCombined(ctx, exec, "ps.scale.show", args, meta); err == nil {
-					scale = &out
-				}
+			if ctx.Err() != nil {
+				return
 			}
+			out, err := dokku.RunOpCombined(ctx, exec, "ps.scale.show", args, meta)
+			results <- reportResult{key: "scale", value: out, err: err}
 		}()
 	}
-	wg.Wait()
-	return applicationReports{process: dokku.ParseReport(process), domains: dokku.ParseReport(domains), certs: dokku.ParseReport(certs), scale: scale}
+	go func() { wg.Wait(); close(results) }()
+	reports := applicationReports{process: map[string]map[string]string{}, domains: map[string]map[string]string{}, certs: map[string]map[string]string{}}
+	for result := range results {
+		if result.err == nil {
+			switch result.key {
+			case "process":
+				reports.process = dokku.ParseReport(result.value)
+			case "domains":
+				reports.domains = dokku.ParseReport(result.value)
+			case "certs":
+				reports.certs = dokku.ParseReport(result.value)
+			case "scale":
+				reports.scale = &result.value
+			}
+		}
+		if progress != nil {
+			progress(reports)
+		}
+	}
+	return reports
 }
 
 func (reports applicationReports) application(name string, metadata *model.AppMetadata) model.Application {

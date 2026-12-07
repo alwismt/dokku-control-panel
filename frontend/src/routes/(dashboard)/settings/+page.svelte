@@ -124,19 +124,6 @@
 					</Select.Content>
 				</Select.Root>
 			</div>
-			<div class="flex items-center justify-between gap-4 py-4">
-				<div>
-					<Label for="pref-refresh" class="text-[0.8125rem]">Auto-refresh dashboard</Label>
-					<p class="text-xs text-muted-foreground">
-						Reload dashboard data every 15 seconds while visible.
-					</p>
-				</div>
-				<Switch
-					id="pref-refresh"
-					bind:checked={preferences.dashboardAutoRefresh}
-					onCheckedChange={save}
-				/>
-			</div>
 		</Card.Content>
 	</Card.Root>
 

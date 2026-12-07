@@ -17,11 +17,19 @@
 		WrenchIcon
 	} from '#lib/icons.ts';
 	import type { PageProps } from './$types';
-	import type { ResolvedRouteData } from '#lib/api/resource.svelte.ts';
+	import type { RemoteResource, ResolvedRouteData } from '#lib/api/resource.svelte.ts';
+	import type { AppOverviewResponse } from '#lib/api/types.ts';
 
-	let { data }: { data: ResolvedRouteData<PageProps['data']> } = $props();
+	let {
+		data,
+		overviewResource
+	}: {
+		data: ResolvedRouteData<PageProps['data']>;
+		overviewResource: RemoteResource<AppOverviewResponse>;
+	} = $props();
 
 	const app = $derived(data.app);
+	const overview = $derived(overviewResource.value);
 	const base = $derived(`/apps/${encodeURIComponent(data.name)}`);
 	const gitCommand = $derived(`git remote add dokku dokku@<your-server>:${data.name}`);
 </script>
@@ -60,30 +68,36 @@
 			</Card.Root>
 
 			<!-- Connected external infrastructure (independent of Dokku deploy status) -->
-			<ConnectedInfrastructure
-				data={Promise.resolve(data.infrastructure)}
-				dokkuDeployed={app.deployed}
-				dokkuStatus={app.status}
-				appName={data.name}
-			/>
+			{#if overview?.infrastructure}
+				<ConnectedInfrastructure
+					data={Promise.resolve(overview.infrastructure)}
+					dokkuDeployed={app.deployed}
+					dokkuStatus={app.status}
+					appName={data.name}
+				/>
+			{:else}
+				<Card.Root class="gap-0 py-0">
+					<Card.Header class="border-b py-4">
+						<Card.Title class="text-sm font-semibold">Connected Infrastructure</Card.Title>
+					</Card.Header>
+					<Card.Content class="space-y-3 py-4">
+						{#if overviewResource.error}
+							<p class="text-xs text-destructive">{overviewResource.error}</p>
+						{:else}
+							<Skeleton class="h-4 w-2/3" />
+							<Skeleton class="h-16 w-full" />
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			{/if}
 
 			<!-- Latest deployments -->
 			<Card.Root class="gap-0 py-0">
 				<Card.Header class="border-b py-4">
 					<Card.Title class="text-sm font-semibold">Latest deployments</Card.Title>
 				</Card.Header>
-				{#await data.deployments}
-					<div class="divide-y">
-						{#each { length: 3 }}
-							<div class="flex items-center gap-3 px-4 py-3.5">
-								<Skeleton class="size-8 rounded-md" />
-								<div class="flex-1 space-y-2">
-									<Skeleton class="h-3.5 w-2/3" /><Skeleton class="h-3 w-1/3" />
-								</div>
-							</div>
-						{/each}
-					</div>
-				{:then res}
+				{#if overview?.deployments}
+					{@const res = overview.deployments}
 					{#if !res.ok}
 						<EmptyState
 							bare
@@ -105,9 +119,8 @@
 								<li class="flex items-start gap-3 px-4 py-3.5">
 									<span
 										class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+										><GitBranchIcon class="size-3.5" /></span
 									>
-										<GitBranchIcon class="size-3.5" />
-									</span>
 									<div class="min-w-0 flex-1">
 										<p class="truncate text-[0.8125rem] font-medium">
 											{deployment.commitMessage ?? 'Manual deployment'}
@@ -115,12 +128,14 @@
 										<p
 											class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground"
 										>
-											{#if deployment.commitSha}
-												<code class="font-mono">{deployment.commitSha.slice(0, 7)}</code>
-											{/if}
-											<span title={formatDateTime(deployment.startedAt)}>
-												<CalendarIcon class="mr-1 inline size-3" />{timeAgo(deployment.startedAt)}
-											</span>
+											{#if deployment.commitSha}<code class="font-mono"
+													>{deployment.commitSha.slice(0, 7)}</code
+												>{/if}
+											<span title={formatDateTime(deployment.startedAt)}
+												><CalendarIcon class="mr-1 inline size-3" />{timeAgo(
+													deployment.startedAt
+												)}</span
+											>
 											{#if deployment.triggeredBy}<span>by {deployment.triggeredBy}</span>{/if}
 										</p>
 									</div>
@@ -135,7 +150,20 @@
 							{/each}
 						</ul>
 					{/if}
-				{/await}
+				{:else if overviewResource.error}
+					<p class="px-4 py-4 text-xs text-destructive">{overviewResource.error}</p>
+				{:else}
+					<div class="divide-y">
+						{#each { length: 3 }}
+							<div class="flex items-center gap-3 px-4 py-3.5">
+								<Skeleton class="size-8 rounded-md" />
+								<div class="flex-1 space-y-2">
+									<Skeleton class="h-3.5 w-2/3" /><Skeleton class="h-3 w-1/3" />
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
 			</Card.Root>
 
 			<!-- Recent activity -->
@@ -147,11 +175,8 @@
 					>
 				</Card.Header>
 				<Card.Content class="px-4 py-0">
-					{#await data.activity}
-						<div class="space-y-3 py-4">
-							<Skeleton class="h-4 w-3/4" /><Skeleton class="h-4 w-1/2" />
-						</div>
-					{:then res}
+					{#if overview?.activity}
+						{@const res = overview.activity}
 						{#if res.ok}
 							<ActivityList
 								entries={res.data}
@@ -162,7 +187,13 @@
 						{:else}
 							<p class="py-6 text-center text-xs text-destructive">{res.error}</p>
 						{/if}
-					{/await}
+					{:else if overviewResource.error}
+						<p class="py-6 text-center text-xs text-destructive">{overviewResource.error}</p>
+					{:else}
+						<div class="space-y-3 py-4">
+							<Skeleton class="h-4 w-3/4" /><Skeleton class="h-4 w-1/2" />
+						</div>
+					{/if}
 				</Card.Content>
 			</Card.Root>
 		</div>
@@ -255,11 +286,8 @@
 					>
 				</Card.Header>
 				<Card.Content class="px-4 py-0">
-					{#await data.linked}
-						<div class="space-y-3 py-4">
-							<Skeleton class="h-4 w-2/3" /><Skeleton class="h-4 w-1/2" />
-						</div>
-					{:then res}
+					{#if overview?.linked}
+						{@const res = overview.linked}
 						{#if !res.ok}
 							<p class="py-6 text-center text-xs text-muted-foreground">{res.error}</p>
 						{:else if res.data.length === 0}
@@ -278,22 +306,26 @@
 												<span class="block truncate text-[0.8125rem] font-medium"
 													>{service.name}</span
 												>
-												<span class="block text-xs text-muted-foreground">
-													{service.plugin}{service.version ? ` · ${service.version}` : ''}
-												</span>
+												<span class="block text-xs text-muted-foreground"
+													>{service.plugin}{service.version ? ` · ${service.version}` : ''}</span
+												>
 											</span>
-											{#if service.status}
-												<StatusBadge
+											{#if service.status}<StatusBadge
 													status={service.status === 'running' ? 'running' : 'stopped'}
 													label={service.status}
-												/>
-											{/if}
+												/>{/if}
 										</a>
 									</li>
 								{/each}
 							</ul>
 						{/if}
-					{/await}
+					{:else if overviewResource.error}
+						<p class="py-6 text-center text-xs text-destructive">{overviewResource.error}</p>
+					{:else}
+						<div class="space-y-3 py-4">
+							<Skeleton class="h-4 w-2/3" /><Skeleton class="h-4 w-1/2" />
+						</div>
+					{/if}
 				</Card.Content>
 			</Card.Root>
 

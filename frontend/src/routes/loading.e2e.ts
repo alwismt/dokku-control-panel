@@ -53,7 +53,7 @@ const metrics = {
 	loadAverage: [0, 0, 0]
 };
 
-async function mockBackend(page: Page, wait: () => Promise<void>) {
+async function mockBackend(page: Page, wait: (path?: string) => Promise<void>) {
 	const servers = [
 		{ id: 'remote', name: 'SSH Server', host: 'remote.test', kind: 'ssh' },
 		{ id: 'second', name: 'Second server', host: 'second.test', kind: 'ssh' }
@@ -87,14 +87,26 @@ async function mockBackend(page: Page, wait: () => Promise<void>) {
 				isRemote: true
 			};
 		else {
-			await wait();
+			await wait(url.pathname);
 			if (url.pathname === '/api/server/status') data = status;
 			else if (url.pathname === '/api/system/metrics') data = settled(metrics);
-			else if (url.pathname === '/api/apps')
+			else if (url.pathname === '/api/apps/progress') {
+				const result = {
+					apps: [{ ...app, name: server === 'second' ? 'second-app' : 'demo' }],
+					jobs: []
+				};
+				await route
+					.fulfill({
+						contentType: 'text/event-stream',
+						body: `event: stage\ndata: {"id":"connecting","message":"Connecting to Dokku…"}\n\nevent: partial\ndata: ${JSON.stringify({ apps: [{ name: result.apps[0].name, status: 'unknown', domains: [], processes: [] }], jobs: [] })}\n\nevent: result\ndata: ${JSON.stringify(result)}\n\n`
+					})
+					.catch(() => {});
+				return;
+			} else if (url.pathname === '/api/apps')
 				data = { apps: [{ ...app, name: server === 'second' ? 'second-app' : 'demo' }], jobs: [] };
 			else if (url.pathname === '/api/apps/demo') data = { app };
-			else if (url.pathname === '/api/apps/demo/overview')
-				data = {
+			else if (url.pathname === '/api/apps/demo/overview/progress') {
+				const result = {
 					deployments: settled([]),
 					activity: settled([]),
 					linked: settled([]),
@@ -105,10 +117,28 @@ async function mockBackend(page: Page, wait: () => Promise<void>) {
 						disconnected: false
 					}
 				};
-			else if (url.pathname.endsWith('/env')) data = { env: [] };
+				await route.fulfill({
+					contentType: 'text/event-stream',
+					body:
+						Object.entries(result)
+							.map(
+								([key, value]) => `event: partial\ndata: ${JSON.stringify({ [key]: value })}\n\n`
+							)
+							.join('') + `event: result\ndata: ${JSON.stringify(result)}\n\n`
+				});
+				return;
+			} else if (url.pathname.endsWith('/env')) data = { env: [] };
 			else if (url.pathname.endsWith('/activity') || url.pathname === '/api/activity')
 				data = { activity: [], page: 1 };
-			else if (url.pathname === '/api/services') data = { services: [], jobs: [] };
+			else if (url.pathname === '/api/services/progress') {
+				await route
+					.fulfill({
+						contentType: 'text/event-stream',
+						body: `event: result\ndata: ${JSON.stringify({ services: [], jobs: [] })}\n\n`
+					})
+					.catch(() => {});
+				return;
+			} else if (url.pathname === '/api/services') data = { services: [], jobs: [] };
 			else if (url.pathname === '/api/services/postgres/main')
 				data = {
 					plugin: 'postgres',
@@ -142,6 +172,74 @@ async function mockBackend(page: Page, wait: () => Promise<void>) {
 		await route.fulfill({ json: data }).catch(() => {});
 	});
 }
+
+test('application progress is visible before the streamed results arrive', async ({ page }) => {
+	await mockBackend(page, async () => {});
+	await page.addInitScript((application) => {
+		const nativeFetch = window.fetch.bind(window);
+		window.fetch = async (input, init) => {
+			const rawUrl =
+				typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+			const url = new URL(rawUrl, location.href);
+			if (url.pathname !== '/api/apps/progress') return nativeFetch(input, init);
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(
+						encoder.encode(
+							'event: stage\ndata: {"id":"connecting","message":"Connecting to Dokku…"}\n\n'
+						)
+					);
+					setTimeout(() => {
+						controller.enqueue(
+							encoder.encode(
+								'event: stage\ndata: {"id":"app-list","message":"Fetching application list…"}\n\n'
+							)
+						);
+					}, 300);
+					setTimeout(() => {
+						controller.enqueue(
+							encoder.encode(
+								`event: partial\ndata: ${JSON.stringify({ apps: [{ name: application.name, status: 'unknown', domains: [], processes: [] }], jobs: [] })}\n\n`
+							)
+						);
+					}, 500);
+					setTimeout(() => {
+						controller.enqueue(
+							encoder.encode(
+								'event: stage\ndata: {"id":"reports","message":"Loading application reports…"}\n\n'
+							)
+						);
+					}, 700);
+					setTimeout(() => {
+						controller.enqueue(
+							encoder.encode(
+								`event: partial\ndata: ${JSON.stringify({ apps: [{ ...application, status: 'running' }], jobs: [] })}\n\n`
+							)
+						);
+					}, 900);
+					setTimeout(() => {
+						controller.enqueue(
+							encoder.encode(
+								`event: result\ndata: ${JSON.stringify({ apps: [application], jobs: [] })}\n\n`
+							)
+						);
+						controller.close();
+					}, 2800);
+				}
+			});
+			return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+		};
+	}, app);
+	await page.goto('/apps');
+	await expect(page.getByRole('heading', { name: 'Applications', exact: true })).toBeVisible();
+	await expect(page.getByText('Connecting to Dokku…', { exact: true })).toBeVisible();
+	await expect(page.getByRole('progressbar', { name: 'Loading applications' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'demo', exact: true })).toBeVisible();
+	await expect(page.getByTestId('apps-load-elapsed')).toContainText(/Elapsed\s+[1-9]\s+seconds?/);
+	await expect(page.getByText('Loading application reports…', { exact: true })).toBeVisible();
+	await expect(page.getByRole('article').getByText('Running', { exact: true })).toBeVisible();
+});
 
 test('all navigation frames render while SSH responses are held for 15 seconds', async ({
 	page
@@ -264,6 +362,53 @@ test('fully loaded application and service tabs render without client errors', a
 	expect(errors).toEqual([]);
 });
 
+test('app overview renders cached application data with only one progress bar', async ({
+	page
+}) => {
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await mockBackend(page, (path) =>
+		path?.endsWith('/overview/progress') ? gate : Promise.resolve()
+	);
+	await page.goto('/apps');
+	const appLink = page.getByRole('link', { name: 'demo', exact: true });
+	await appLink.waitFor();
+	await appLink.click();
+
+	await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+	await expect(page.getByText('Running', { exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('link', { name: 'demo.test', exact: true }).first()).toBeVisible();
+	await expect(page.getByRole('progressbar', { name: 'Loading page data' })).toHaveCount(1);
+	await expect(page.getByText('Processes', { exact: true }).first()).toBeVisible();
+	await expect(page.getByText('web', { exact: true })).toBeVisible();
+
+	release();
+	await expect(page.getByText('No deployments recorded')).toBeVisible();
+});
+
+test('opening an application reuses its loaded list report and returning keeps the list cached', async ({
+	page
+}) => {
+	let appListRequests = 0;
+	let appHeaderRequests = 0;
+	page.on('request', (request) => {
+		const path = new URL(request.url()).pathname;
+		if (path === '/api/apps/progress') appListRequests++;
+		if (path === '/api/apps/demo') appHeaderRequests++;
+	});
+	await mockBackend(page, async () => {});
+	await page.goto('/apps');
+	await page.getByRole('link', { name: 'demo', exact: true }).waitFor();
+	await page.getByRole('link', { name: 'demo', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'demo', exact: true })).toBeVisible();
+	expect(appHeaderRequests).toBe(0);
+	await page.goBack();
+	await expect(page.getByRole('link', { name: 'demo', exact: true })).toBeVisible();
+	expect(appListRequests).toBe(1);
+});
+
 test('retry and refresh stay responsive while waiting for fresh data', async ({ page }) => {
 	await mockBackend(page, async () => {});
 	let release!: () => void;
@@ -271,7 +416,7 @@ test('retry and refresh stay responsive while waiting for fresh data', async ({ 
 		release = r;
 	});
 	let requests = 0;
-	await page.route('**/api/apps', async (route) => {
+	await page.route('**/api/apps/progress', async (route) => {
 		requests++;
 		if (requests === 1)
 			await route.fulfill({
@@ -280,7 +425,10 @@ test('retry and refresh stay responsive while waiting for fresh data', async ({ 
 			});
 		else {
 			await gate;
-			await route.fulfill({ json: { apps: [app], jobs: [] } });
+			await route.fulfill({
+				contentType: 'text/event-stream',
+				body: `event: result\ndata: ${JSON.stringify({ apps: [app], jobs: [] })}\n\n`
+			});
 		}
 	});
 	await page.goto('/apps');

@@ -2,7 +2,6 @@
 	import { withConnection } from '#lib/api/resource.svelte.ts';
 	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
 
-	import { onMount } from 'svelte';
 	import { refreshResources } from '#lib/api/resource.svelte.ts';
 	import AddServerDialog from '#lib/components/servers/AddServerDialog.svelte';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
@@ -37,7 +36,6 @@
 	});
 
 	let refreshing = $state(false);
-	let auto = $state(true);
 	let addOpen = $state(false);
 	let deleteOpen = $state(false);
 	let deleteId = $state<string | null>(null);
@@ -63,13 +61,6 @@
 		deleteId = null;
 	}
 
-	onMount(() => {
-		const timer = setInterval(() => {
-			if (auto && document.visibilityState === 'visible') void refresh();
-		}, 10_000);
-		return () => clearInterval(timer);
-	});
-
 	const MODE_LABEL = {
 		fixtures: 'Development fixtures',
 		socket: 'Privileged executor (socket)',
@@ -88,10 +79,6 @@
 
 <PageHeader title="Servers" description="Dokku hosts this panel can manage">
 	{#snippet actions()}
-		<label class="flex items-center gap-2 text-xs text-muted-foreground">
-			<input type="checkbox" bind:checked={auto} class="accent-[var(--primary)]" />
-			Auto-refresh (10s)
-		</label>
 		<Button variant="outline" size="lg" onclick={refresh} disabled={refreshing}>
 			<RefreshCwIcon class={refreshing ? 'animate-spin' : ''} /> Refresh
 		</Button>

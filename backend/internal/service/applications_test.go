@@ -274,6 +274,34 @@ func TestApplicationsRequiredQueriesAndEmptyList(t *testing.T) {
 	}
 }
 
+func TestApplicationsListProgressStages(t *testing.T) {
+	for _, tc := range []struct {
+		name, listOutput string
+		want             []string
+	}{
+		{name: "with apps", listOutput: "api-service\nfresh-app\n", want: []string{"app-list", "reports"}},
+		{name: "empty", listOutput: "", want: []string{"app-list"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			apps, ctx := testApplicationSSH(t, func(command string, ch ssh.Channel) {
+				if strings.Contains(command, " apps:list") {
+					_, _ = io.WriteString(ch, tc.listOutput)
+					testkit.SSHExit(ch, 0)
+					return
+				}
+				testkit.SSHExit(ch, 0)
+			})
+			var got []string
+			if _, err := apps.ListWithProgress(ctx, nil, func(stage string) { got = append(got, stage) }); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("progress stages %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestApplicationReportPartialFailures(t *testing.T) {
 	for _, failed := range [][]string{{"ps.report"}, {"domains.report"}, {"certs.report"}, {"ps.scale.show"}, {"ps.report", "domains.report", "certs.report", "ps.scale.show"}} {
 		for _, failure := range []string{"exit", "timeout", "transport"} {

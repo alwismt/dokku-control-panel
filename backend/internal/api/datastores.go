@@ -24,6 +24,39 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request, sess *mode
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"services": list, "jobs": jobs})
 }
 
+func (s *Server) listServicesProgress(w http.ResponseWriter, r *http.Request, sess *model.Session) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	stream := httpx.NewSSEWriter(w, flusher)
+	stream.Event("stage", map[string]string{"id": "services", "message": "Fetching services…"})
+	list, err := s.Stores.ListWithProgress(r.Context(), s.actor(sess), func(services []model.ServiceInfo) {
+		stream.Event("partial", map[string]any{"services": services, "jobs": []any{}})
+	})
+	if err != nil {
+		if r.Context().Err() == nil {
+			stream.Event("error", safeProgressError(err, "Could not load services"))
+		}
+		return
+	}
+	jobs, err := s.Jobs.ListActive(r.Context(), serverctx.ServerID(r.Context()))
+	if err != nil {
+		if r.Context().Err() == nil {
+			stream.Event("error", safeProgressError(err, "Could not load services"))
+		}
+		return
+	}
+	if r.Context().Err() == nil {
+		stream.Event("result", map[string]any{"services": list, "jobs": jobs})
+	}
+}
+
 func (s *Server) provisionService(w http.ResponseWriter, r *http.Request, sess *model.Session) {
 	var body struct{ Plugin, Name string }
 	if !httpx.Decode(w, r, &body) {

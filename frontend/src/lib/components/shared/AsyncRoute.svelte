@@ -13,11 +13,13 @@
 		data,
 		resources = [],
 		title,
+		progressive = false,
 		children
 	}: {
 		data: T;
 		resources?: RemoteResource<unknown>[];
 		title: string;
+		progressive?: boolean;
 		children: Snippet<[ResolvedRouteData<T>]>;
 	} = $props();
 	const required = $derived(
@@ -26,14 +28,23 @@
 			return value ? [value as RemoteResource<unknown>] : [];
 		})
 	);
-	const error = $derived(required.find((r) => r.error)?.error);
-	const pending = $derived(required.some((r) => r.value === undefined));
+	const primaryResource = $derived(
+		((data as Record<string, unknown>).appResource ??
+			(data as Record<string, unknown>).serviceResource) as RemoteResource<unknown> | undefined
+	);
+	const error = $derived(
+		(progressive ? primaryResource?.error : required.find((r) => r.error)?.error) ?? null
+	);
+	const pending = $derived(
+		progressive ? primaryResource?.value === undefined : required.some((r) => r.value === undefined)
+	);
+	const lifecycleResources = $derived([...new Set([...required, ...resources])]);
 	const resolved = $derived(
 		Object.assign({}, withConnection(data), ...required.map((r) => r.value)) as ResolvedRouteData<T>
 	);
 </script>
 
-<ResourceLifecycle {resources} />
+<ResourceLifecycle resources={lifecycleResources} />
 {#if error}
 	<section role="alert" class="space-y-3 rounded-xl border p-5">
 		<h2 class="font-semibold">Could not load {title}</h2>
@@ -44,8 +55,5 @@
 	<h2 class="text-xl font-semibold">{title}</h2>
 	<PageLoading {title} />
 {:else}
-	{#if required.some((r) => r.loading)}<p role="status" class="text-xs text-muted-foreground">
-			Refreshing…
-		</p>{/if}
 	{@render children(resolved)}
 {/if}

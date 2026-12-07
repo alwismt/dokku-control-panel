@@ -5,6 +5,8 @@
 	let { data }: PageProps = $props();
 </script>
 
-<AsyncRoute {data} title="Overview" resources={[data.viewResource]}>
-	{#snippet children(resolved)}<Content data={resolved} />{/snippet}
+<AsyncRoute {data} title="Overview" resources={[data.viewResource]} progressive>
+	{#snippet children(resolved)}
+		<Content data={resolved} overviewResource={data.viewResource} />
+	{/snippet}
 </AsyncRoute>

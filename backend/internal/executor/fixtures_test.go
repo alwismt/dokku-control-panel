@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,16 @@ func TestCertificateFixtureHonorsAppScope(t *testing.T) {
 			if _, ok := blocks[tc.app]; !ok {
 				t.Fatalf("wrong app: %v", blocks)
 			}
+		}
+	}
+}
+
+func TestFixtureDomainMutationsRejectMissingApplication(t *testing.T) {
+	fixture := NewFixtureExecutor()
+	for _, op := range []string{"domains.add", "domains.remove"} {
+		result := fixture.Run(op, map[string]any{"app": "missing-app", "domains": []string{"example.test"}})
+		if result.Ok || !strings.Contains(result.Stderr, "does not exist") {
+			t.Errorf("%s result = %#v, want missing-app failure", op, result)
 		}
 	}
 }

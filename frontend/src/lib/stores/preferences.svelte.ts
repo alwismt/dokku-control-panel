@@ -11,7 +11,6 @@ interface Stored {
 	appsView: 'cards' | 'table';
 	logLines: number;
 	logAutoscroll: boolean;
-	dashboardAutoRefresh: boolean;
 	compactTables: boolean;
 }
 
@@ -20,7 +19,6 @@ const DEFAULTS: Stored = {
 	appsView: 'cards',
 	logLines: 200,
 	logAutoscroll: true,
-	dashboardAutoRefresh: false,
 	compactTables: false
 };
 
@@ -29,7 +27,6 @@ class Preferences {
 	appsView = $state<Stored['appsView']>(DEFAULTS.appsView);
 	logLines = $state(DEFAULTS.logLines);
 	logAutoscroll = $state(DEFAULTS.logAutoscroll);
-	dashboardAutoRefresh = $state(DEFAULTS.dashboardAutoRefresh);
 	compactTables = $state(DEFAULTS.compactTables);
 
 	#loaded = false;
@@ -49,8 +46,6 @@ class Preferences {
 			if (typeof parsed.logLines === 'number' && parsed.logLines >= 10 && parsed.logLines <= 1000)
 				this.logLines = Math.round(parsed.logLines);
 			if (typeof parsed.logAutoscroll === 'boolean') this.logAutoscroll = parsed.logAutoscroll;
-			if (typeof parsed.dashboardAutoRefresh === 'boolean')
-				this.dashboardAutoRefresh = parsed.dashboardAutoRefresh;
 			if (typeof parsed.compactTables === 'boolean') this.compactTables = parsed.compactTables;
 		} catch {
 			// corrupted storage: fall back to defaults
@@ -64,7 +59,6 @@ class Preferences {
 			appsView: this.appsView,
 			logLines: this.logLines,
 			logAutoscroll: this.logAutoscroll,
-			dashboardAutoRefresh: this.dashboardAutoRefresh,
 			compactTables: this.compactTables
 		};
 		try {

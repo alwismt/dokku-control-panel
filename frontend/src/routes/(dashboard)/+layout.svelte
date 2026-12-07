@@ -63,7 +63,7 @@
 	Skip to content
 </a>
 
-<ResourceLifecycle resources={[routeData.connection]} />
+<ResourceLifecycle resources={[routeData.connection]} showProgress={false} />
 {#if navigating.to}<div
 		role="progressbar"
 		aria-label="Opening page"

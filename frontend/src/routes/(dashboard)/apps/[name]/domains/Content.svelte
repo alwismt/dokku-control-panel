@@ -38,7 +38,15 @@
 		}
 		return tokens.length === 0 ? 'Enter at least one domain.' : null;
 	});
-	const duplicate = $derived(tokens.find((t) => app?.domains.includes(t.toLowerCase())));
+	const duplicate = $derived.by(() => {
+		const seen: string[] = [];
+		for (const token of tokens) {
+			const normalized = token.toLowerCase();
+			if (app?.domains.includes(normalized) || seen.includes(normalized)) return token;
+			seen.push(normalized);
+		}
+		return undefined;
+	});
 
 	async function remove() {
 		if (removeTarget) await submitAction('?/remove', { domain: removeTarget });
@@ -106,7 +114,7 @@
 						{#if touched && problem}
 							{problem}
 						{:else if duplicate}
-							{duplicate} is already attached to this app.
+							{duplicate} is already attached to this app or repeated in the list.
 						{:else}
 							Separate several domains with spaces or commas. Wildcards like *.example.com are
 							allowed.

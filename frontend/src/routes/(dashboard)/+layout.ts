@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import type { LayoutLoad } from './$types';
 import { apiGet, ApiError } from '#lib/api/client.ts';
-import { RemoteResource } from '#lib/api/resource.svelte.ts';
+import { cachedResource, retainResourceServer } from '#lib/api/resource.svelte.ts';
 import type { LayoutResponse, ServerStatus } from '#lib/api/types.ts';
 
 export const load: LayoutLoad = async ({ url, fetch, depends }) => {
@@ -15,9 +15,10 @@ export const load: LayoutLoad = async ({ url, fetch, depends }) => {
 
 	try {
 		const data = await apiGet<LayoutResponse>('/api/layout', fetch);
+		retainResourceServer(data.activeServer.id);
 		return {
 			...data,
-			connection: new RemoteResource(
+			connection: cachedResource(
 				data.activeServer.id + ':status',
 				(signal) => apiGet<ServerStatus>('/api/server/status', fetch, signal),
 				['app:server']

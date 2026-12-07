@@ -115,7 +115,16 @@ test('restricted SSH stays connected, explains unavailable tools, and switches c
 				ungrouped: [],
 				warnings: restricted ? [shellGuidance] : []
 			};
-		else if (path === '/api/apps') data = { apps: [], jobs: [] };
+		else if (path === '/api/apps/progress' || path === '/api/services/progress') {
+			const value = path.startsWith('/api/apps')
+				? { apps: [], jobs: [] }
+				: { services: [], jobs: [] };
+			await route.fulfill({
+				contentType: 'text/event-stream',
+				body: `event: result\ndata: ${JSON.stringify(value)}\n\n`
+			});
+			return;
+		} else if (path === '/api/apps') data = { apps: [], jobs: [] };
 		else if (path === '/api/services') data = { services: [] };
 		else if (path === '/api/activity') data = { activity: [] };
 		await route.fulfill({ json: data });

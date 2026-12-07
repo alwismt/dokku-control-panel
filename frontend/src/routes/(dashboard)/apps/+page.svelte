@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { refreshResources } from '#lib/api/resource.svelte.ts';
 	import type { Application, OperationJobSnapshot } from '#lib/api/types.ts';
 	import { withConnection } from '#lib/api/resource.svelte.ts';
 	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
 	import { okSettled, failSettled } from '#lib/api/settle.ts';
 
-	import { invalidateAll } from '#lib/api/resource.svelte.ts';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import EmptyState from '#lib/components/shared/EmptyState.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
@@ -49,6 +50,15 @@
 	let refreshing = $state(false);
 	let sessionJobIds = $state<string[]>([]);
 	let dismissedJobIds = $state<string[]>([]);
+	let elapsedSeconds = $state(0);
+	onMount(() => {
+		const timer = setInterval(() => {
+			if (routeData.listResource.loading) {
+				elapsedSeconds = Math.floor((Date.now() - routeData.listResource.startedAt) / 1000);
+			} else elapsedSeconds = 0;
+		}, 250);
+		return () => clearInterval(timer);
+	});
 
 	const FILTERS = [
 		{ id: 'all', label: 'All' },
@@ -62,7 +72,7 @@
 	async function refresh() {
 		refreshing = true;
 		try {
-			await invalidateAll();
+			await refreshResources('apps:list', true);
 		} finally {
 			refreshing = false;
 		}
@@ -78,8 +88,6 @@
 		sessionJobIds = sessionJobIds.filter((id) => id !== jobId);
 	}
 </script>
-
-<ResourceLifecycle resources={[routeData.listResource]} />
 
 <svelte:head><title>Applications · Dokku Control Panel</title></svelte:head>
 
@@ -97,6 +105,17 @@
 		<Button size="lg" onclick={() => (createOpen = true)}><PlusIcon /> Create application</Button>
 	{/snippet}
 </PageHeader>
+
+<ResourceLifecycle resources={[routeData.listResource]} showProgress={false} />
+
+{#if routeData.listResource.error && routeData.listResource.value}
+	<p
+		role="status"
+		class="rounded-lg border border-warning/30 bg-warning/5 px-4 py-2 text-sm text-muted-foreground"
+	>
+		Could not refresh applications. Showing the last loaded results.
+	</p>
+{/if}
 
 {#await data.activeJobs then activeJobs}
 	{@const serverJobs = activeJobs.ok ? activeJobs.data : []}
@@ -187,7 +206,51 @@
 	</div>
 </div>
 
+{#if routeData.listResource.loading && routeData.listResource.value}
+	<div class="mb-4 rounded-lg border bg-card px-4 py-3" aria-busy="true">
+		<div class="mb-2 flex items-center justify-between gap-3">
+			<p class="text-sm font-medium" aria-live="polite">
+				{routeData.listResource.progressStage ??
+					(routeData.listResource.refreshingExisting
+						? 'Refreshing applications…'
+						: 'Loading application details…')}
+			</p>
+			<p class="shrink-0 text-xs text-muted-foreground" data-testid="apps-load-elapsed">
+				Elapsed {elapsedSeconds}
+				{elapsedSeconds === 1 ? 'second' : 'seconds'}
+			</p>
+		</div>
+		<div
+			role="progressbar"
+			aria-label="Loading applications"
+			aria-valuetext={routeData.listResource.progressStage ?? 'Refreshing applications…'}
+			class="h-1.5 overflow-hidden rounded-full bg-muted"
+		>
+			<div class="apps-progress-indicator h-full w-2/5 rounded-full bg-primary"></div>
+		</div>
+	</div>
+{/if}
+
 {#await data.apps}
+	<div class="mb-4 rounded-lg border bg-card px-4 py-3" aria-busy="true">
+		<div class="mb-2 flex items-center justify-between gap-3">
+			<p class="text-sm font-medium" aria-live="polite">
+				{routeData.listResource.progressStage ?? 'Connecting to Dokku…'}
+			</p>
+			<p class="shrink-0 text-xs text-muted-foreground" data-testid="apps-load-elapsed">
+				Elapsed {elapsedSeconds}
+				{elapsedSeconds === 1 ? 'second' : 'seconds'}
+			</p>
+		</div>
+		<div
+			role="progressbar"
+			aria-label="Loading applications"
+			aria-valuetext={routeData.listResource.progressStage ?? 'Connecting to Dokku…'}
+			class="h-1.5 overflow-hidden rounded-full bg-muted"
+		>
+			<div class="apps-progress-indicator h-full w-2/5 rounded-full bg-primary"></div>
+		</div>
+	</div>
 	{#if preferences.appsView === 'cards'}
 		<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
 			{#each { length: 6 }}
@@ -319,3 +382,22 @@
 {/await}
 
 <CreateAppDialog bind:open={createOpen} onStarted={onOperationStarted} />
+
+<style>
+	.apps-progress-indicator {
+		animation: apps-progress 1.4s ease-in-out infinite;
+	}
+	@keyframes apps-progress {
+		0% {
+			transform: translateX(-110%);
+		}
+		100% {
+			transform: translateX(260%);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.apps-progress-indicator {
+			animation-duration: 3s;
+		}
+	}
+</style>

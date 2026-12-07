@@ -1,4 +1,4 @@
-import { RemoteResource } from '#lib/api/resource.svelte.ts';
+import { cachedResource } from '#lib/api/resource.svelte.ts';
 import { settleCall } from '#lib/api/settle.ts';
 import type { PageLoad } from './$types';
 import { apiGet } from '#lib/api/client.ts';
@@ -148,7 +148,7 @@ function toOverview(payload: Record<string, unknown>): DockerOverview {
 export const load: PageLoad = async ({ fetch, parent }) => {
 	const { activeServer } = await parent();
 	return {
-		dockerResource: new RemoteResource(activeServer.id + ':docker', (signal) =>
+		dockerResource: cachedResource(activeServer.id + ':docker', (signal) =>
 			settleCall(async () =>
 				toOverview(await apiGet<Record<string, unknown>>('/api/docker', fetch, signal))
 			)

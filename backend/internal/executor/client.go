@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/config"
+	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
 	"github.com/alwismt/dokku-control-panel/backend/internal/serverctx"
 	sshtransport "github.com/alwismt/dokku-control-panel/backend/internal/ssh"
 )
@@ -40,7 +41,7 @@ func (e *Executor) SSHSessionStats(serverID string) sshtransport.SessionStats {
 func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, meta RequestMeta) (ExecResult, error) {
 	built, err := BuildOperation(op, args)
 	if err != nil {
-		return ExecResult{}, err
+		return ExecResult{}, &dokku.Error{Code: "VALIDATION", Message: err.Error()}
 	}
 	if built.Spec.Mode != ModeUnary {
 		return ExecResult{}, fmt.Errorf("%s is a streaming operation", op)
@@ -66,7 +67,7 @@ func (e *Executor) Execute(ctx context.Context, op string, args map[string]any, 
 func (e *Executor) OpenStream(op string, args map[string]any, h StreamHandlers, meta RequestMeta) (StreamHandle, error) {
 	built, err := BuildOperation(op, args)
 	if err != nil {
-		return nil, err
+		return nil, &dokku.Error{Code: "VALIDATION", Message: err.Error()}
 	}
 	if built.Spec.Mode != ModeStream {
 		return nil, fmt.Errorf("%s is not a streaming operation", op)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/alwismt/dokku-control-panel/backend/internal/dokku"
 	"github.com/alwismt/dokku-control-panel/backend/internal/executor"
@@ -28,27 +29,67 @@ func (d *Datastores) meta(ctx context.Context, actor *model.Actor) dokku.Request
 var servicePlugins = []string{"postgres", "redis", "mysql", "mariadb"}
 
 func (d *Datastores) List(ctx context.Context, actor *model.Actor) ([]model.ServiceInfo, error) {
+	return d.ListWithProgress(ctx, actor, nil)
+}
+
+// ListWithProgress loads plugin lists concurrently and reports each completed group.
+func (d *Datastores) ListWithProgress(ctx context.Context, actor *model.Actor, progress func([]model.ServiceInfo)) ([]model.ServiceInfo, error) {
 	meta := d.meta(ctx, actor)
-	out := []model.ServiceInfo{}
+	type result struct {
+		plugin   string
+		services []model.ServiceInfo
+		err      error
+	}
+	results := make(chan result, len(servicePlugins))
+	var wg sync.WaitGroup
 	for _, plugin := range servicePlugins {
-		stdout, err := dokku.RunOp(ctx, executor.Adapt(d.Exec), "service.list", map[string]any{"plugin": plugin}, meta)
-		if err != nil {
-			if de, ok := err.(*dokku.Error); ok && de.Code == "PLUGIN_MISSING" {
-				continue
+		plugin := plugin
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			stdout, err := dokku.RunOp(ctx, executor.Adapt(d.Exec), "service.list", map[string]any{"plugin": plugin}, meta)
+			group := []model.ServiceInfo{}
+			if err == nil {
+				for _, name := range dokku.ParseNameList(stdout) {
+					group = append(group, model.ServiceInfo{Plugin: plugin, Name: name, Links: []string{}})
+				}
 			}
-			return nil, err
+			results <- result{plugin: plugin, services: group, err: err}
+		}()
+	}
+	go func() { wg.Wait(); close(results) }()
+	out := []model.ServiceInfo{}
+	var firstErr error
+	for result := range results {
+		if result.err != nil {
+			if de, ok := result.err.(*dokku.Error); !ok || de.Code != "PLUGIN_MISSING" {
+				if firstErr == nil {
+					firstErr = result.err
+				}
+			}
+			continue
 		}
-		for _, name := range dokku.ParseNameList(stdout) {
-			out = append(out, model.ServiceInfo{Plugin: plugin, Name: name, Links: []string{}})
+		out = append(out, result.services...)
+		if progress != nil {
+			partial := append([]model.ServiceInfo(nil), out...)
+			sortServiceInfo(partial)
+			progress(partial)
 		}
 	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	sortServiceInfo(out)
+	return out, nil
+}
+
+func sortServiceInfo(out []model.ServiceInfo) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Plugin == out[j].Plugin {
 			return out[i].Name < out[j].Name
 		}
 		return out[i].Plugin < out[j].Plugin
 	})
-	return out, nil
 }
 
 func (d *Datastores) Get(ctx context.Context, plugin, name string, actor *model.Actor) (*model.ServiceInfo, error) {

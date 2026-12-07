@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { withConnection } from '#lib/api/resource.svelte.ts';
+	import { failSettled, okSettled } from '#lib/api/settle.ts';
 	import ResourceLifecycle from '#lib/components/shared/ResourceLifecycle.svelte';
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { invalidateAll } from '#lib/api/resource.svelte.ts';
 	import PageHeader from '#lib/components/shared/PageHeader.svelte';
 	import StatusBadge from '#lib/components/shared/StatusBadge.svelte';
 	import EmptyState from '#lib/components/shared/EmptyState.svelte';
@@ -16,7 +15,6 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { plural } from '#lib/helpers/format.ts';
-	import { preferences } from '#lib/stores/preferences.svelte.ts';
 	import {
 		ActivityIcon,
 		BoxesIcon,
@@ -33,8 +31,14 @@
 	let { data: routeData }: PageProps = $props();
 	const data = $derived({
 		...withConnection(routeData),
-		apps: routeData.appsResource.promise,
-		services: routeData.servicesResource.promise,
+		apps: routeData.appsResource.promise.then(
+			(r) => okSettled(r.apps),
+			(e) => failSettled(e)
+		),
+		services: routeData.servicesResource.promise.then(
+			(r) => okSettled(r.services),
+			(e) => failSettled(e)
+		),
 		activity: routeData.activityResource.promise,
 		metrics: routeData.metricsResource.promise
 	});
@@ -53,19 +57,16 @@
 		if (refreshing) return;
 		refreshing = true;
 		try {
-			await invalidateAll();
+			await Promise.all([
+				routeData.appsResource.refresh(true),
+				routeData.servicesResource.refresh(true),
+				routeData.activityResource.refresh(true),
+				routeData.metricsResource.refresh(true)
+			]);
 		} finally {
 			refreshing = false;
 		}
 	}
-
-	onMount(() => {
-		const timer = setInterval(() => {
-			if (preferences.dashboardAutoRefresh && document.visibilityState === 'visible')
-				void refresh();
-		}, 15_000);
-		return () => clearInterval(timer);
-	});
 </script>
 
 <ResourceLifecycle
